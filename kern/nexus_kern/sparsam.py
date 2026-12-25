@@ -71,6 +71,27 @@ def richtung_fuer(args: dict, satz: str, haus) -> str | None:
     return richtung(teilsatz(args, satz, haus))
 
 
+def lautsprecher(kurz: str, args: dict, satz: str, haus) -> dict:
+    """„Lautstärke auf 70“ meint den Lautsprecher im genannten Raum, sonst den hier; das kleine Modell nimmt gern irgendeinen."""
+    if not kurz.startswith(('HassMedia', 'HassSetVolume')) or UEBERALL.search(satz) or PLURAL.search(satz):
+        return args
+    genannt = [b for b in haus.bereiche if nennt_raum(satz, b)]
+    genannt = [b for b in genannt if not any(b != c and nennt_raum(c, b) for c in genannt)]
+    raum = genannt[0] if len(genannt) == 1 else '' if genannt else getattr(haus, 'raum', '')
+    if not raum or not any(g.domain == 'media_player' and _n(g.bereich or '') == _n(raum) for g in haus.geraete):
+        return args
+    if args.get('name'):
+        ziele = [g for g in haus.geraete if g.domain == 'media_player' and _n(args['name']) in map(_n, g.alle_namen())]
+        if not ziele or any(_n(g.bereich or '') == _n(raum) for g in ziele):
+            return args
+        worte = {w for g in ziele for x in g.alle_namen() for w in _n(x).split() if len(w) >= 4} - {w for b in haus.bereiche for w in _n(b).split()}
+        if worte & set(_n(satz).split()) or (not genannt and _nennt(satz, args, haus)):
+            return args  # „Fernseher leiser“
+    elif not args.get('area') or _n(args['area']) == _n(raum):
+        return args
+    return {**{k: v for k, v in args.items() if k not in ('name', 'floor', 'device_class')}, 'area': raum}
+
+
 def _ziel_typen(args: dict, haus) -> set[str]:
     d = args.get('domain') or []
     if d:
@@ -146,14 +167,14 @@ def richten(kurz: str, args: dict, satz: str, haus) -> dict:
             args.pop('temperature', None)
         if richtung(teil) and not WERT.search(teil):
             args.pop('brightness', None)
-    # „Schalte das Licht aus“ ohne Raum und Geraet meint den Raum, in dem gesprochen wird
+    # „Schalte das Licht aus“ ohne Raum und Geraet meint den Raum, in dem gesprochen wird, auch mitten im Gespraech
     raum = getattr(haus, 'raum', '')
-    if (kurz in ('HassTurnOn', 'HassTurnOff', 'HassLightSet') and getattr(haus, 'allein', False) and raum and _n(raum) in raeume and bekannt
+    if (kurz in ('HassTurnOn', 'HassTurnOff', 'HassLightSet') and raum and _n(raum) in raeume and bekannt
             and all(g.domain == 'light' and _n(g.bereich or '') != _n(raum) for g in bekannt) and LICHT.search(satz)
             and not [w for w in re.findall(r'(?<=\s)[A-ZÄÖÜ]\w+', satz) if not LICHT.fullmatch(w)] and not _nennt(satz, args, haus)
             and any(g.domain == 'light' and _n(g.bereich or '') == _n(raum) for g in haus.geraete)):
         args = {**{k: v for k, v in args.items() if k not in ('name', 'floor')}, 'area': raeume[_n(raum)], 'domain': ['light']}
-    return args
+    return lautsprecher(kurz, args, satz, haus)
 
 
 def raum_pruefen(kurz: str, args: dict, satz: str, haus) -> dict:

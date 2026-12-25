@@ -26,7 +26,7 @@ FRAGEND = set('wo ist sind und gerade jetzt denn kannst du mir uns mal bitte sag
               'aktuell aktuelle welche wir haben eigentlich raumtemperatur nexus hey'.split())
 
 
-def _teil(teil: str, haus, r: str | None, licht: bool, allein: bool, knapp: bool = False) -> tuple[str, dict] | None:
+def _teil(teil: str, haus, r: str | None, licht: bool, einziger: bool, knapp: bool = False) -> tuple[str, dict] | None:
     """Ein Wunsch -> (Kurzname des Werkzeugs, Angaben); None = nicht eindeutig"""
     text = f' {_n(teil)} '
     raeume_ = raumnamen(haus) | ALLERWELT
@@ -61,7 +61,7 @@ def _teil(teil: str, haus, r: str | None, licht: bool, allein: bool, knapp: bool
             return None
         ziel, nur_licht = {'name': g.name}, g.domain == 'light'
     else:
-        raum = raeume[0] if raeume else getattr(haus, 'raum', '') if allein else ''
+        raum = raeume[0] if raeume else getattr(haus, 'raum', '') if einziger else ''
         lampen = [g for g in haus.geraete if g.domain == 'light' and raum and _n(g.bereich or '') == _n(raum)]
         if not (licht or LICHT.search(teil) or (knapp and raeume)) or not lampen:  # „Büro an“ meint das Licht
             return None
@@ -164,7 +164,7 @@ def plan(satz: str, haus) -> list[tuple[str, dict]]:
         return x
     out, licht = [], False
     for t, r in zip(teile, richtungen):
-        x = _teil(t, haus, r, licht, len(teile) == 1 and getattr(haus, 'allein', False), len(teile) == 1 and len(t.split()) <= 4)
+        x = _teil(t, haus, r, licht, len(teile) == 1, len(teile) == 1 and len(t.split()) <= 4)
         if not x or x in out:
             return []
         licht = licht or bool(LICHT.search(t))

@@ -53,7 +53,16 @@ async def main():
     ok('Stockwerk genannt', 'floor' in s.angaben({'floor': 'Obergeschoss', 'domain': ['light']}, 'Licht im Obergeschoss aus', H))
     ok('Name genuegt, Wert bleibt', s.angaben({'name': 'Badlicht', 'area': 'Flur', 'floor': 'x', 'domain': ['light'], 'brightness': 5}, 'x', H) == {'name': 'Badlicht', 'brightness': 5})
     ok('hier gesprochen', s.richten('HassTurnOff', {'name': 'Küchenlicht'}, 'Schalte das Licht aus', haus('Badezimmer')) == {'area': 'Badezimmer', 'domain': ['light']})
-    ok('im Gespraech gilt der Bezug', s.richten('HassTurnOff', {'name': 'Küchenlicht'}, 'Schalte das Licht aus', haus('Badezimmer', False)) == {'name': 'Küchenlicht'})
+    BZ = haus('Badezimmer', False)
+    for BZ.zuletzt in ([], [{'name': 'Küchenlicht'}], [{'name': 'Badlicht'}]):  # der Raum des Sprachgeraets gilt auch mitten im Gespraech
+        ok(f'hier trotz Gespraech {BZ.zuletzt}', direkt.plan('Licht aus.', BZ) == [('HassTurnOff', {'name': 'Badlicht'})] and s.richten('HassTurnOff', {'name': 'Küchenlicht'}, 'Schalte das Licht aus', BZ) == {'area': 'Badezimmer', 'domain': ['light']})
+    BZ.zuletzt = [{'name': 'Küchenlicht'}]; ok('„es wieder“ meint die Lampe von eben', direkt.plan('Schalte es wieder aus', BZ) == [('HassTurnOff', {'name': 'Küchenlicht'})])
+    KU, V = haus('Küche', False), 'HassSetVolume'
+    TV, HIER = {'name': 'Fernseher', 'area': 'Küche', 'volume_level': 70}, {'area': 'Küche', 'volume_level': 70}
+    ok('Lautstaerke hier', s.richten(V, TV, 'Lautstärke auf 70 Prozent.', KU) == HIER and s.richten(V, {'area': 'Wohnzimmer', 'volume_level': 70}, 'Lautstärke auf 70', KU) == HIER)
+    ok('Lautstaerke im genannten Raum', s.richten(V, TV, 'Lautstärke in der Küche auf 70', haus('Badezimmer')) == HIER)
+    ok('genanntes Geraet bleibt', s.richten(V, TV, 'Fernseher auf 70', KU)['name'] == 'Fernseher' and s.richten(V, TV, 'TV im Wohnzimmer auf 70', KU)['name'] == 'Fernseher')
+    ok('Raum ohne Lautsprecher bleibt', s.richten(V, TV, 'Lautstärke auf 70', haus('Badezimmer'))['name'] == 'Fernseher')
     WZ, WL = 'Mach im Wohnzimmer alle Lichter aus', {'area': 'Wohnzimmer', 'domain': ['light']}
     ok('falscher Raum bei Lampen', s.raum_pruefen('HassTurnOff', {'name': 'Küchenlicht'}, WZ, H) == WL and s.raum_pruefen('HassTurnOff', {'area': 'Küche', 'domain': ['light']}, WZ, H) == WL)
     ok('richtiger Raum bleibt', s.raum_pruefen('HassTurnOff', {'name': 'Leselampe'}, WZ, H) == {'name': 'Leselampe'} and s.raum_pruefen('HassTurnOff', {'name': 'Küchenlicht'}, 'Küchenlicht und das Licht im Wohnzimmer aus', H) == {'name': 'Küchenlicht'})
@@ -170,7 +179,7 @@ async def main():
     ok('sonst entscheidet das Modell', N('Nummer 1 | Titel | Anderes Lied', 'Karl') is None and N('Nummer 1 | Album | State of Dance 1303', 'State of Dance 1304') is None and N('Nichts Passendes gefunden.', 'Karl') is None)
     z = lambda name, typ, wert, **a: json.dumps({'data': {'result': 'Live Context: x\n' + json.dumps([{'names': name, 'domain': typ, 'state': wert, 'attributes': a}])}, 'error': False})
     ok('Warmwasser', direkt.antwort('Wie ist die Warmwassertemperatur?', [({'name': 'Warmwassertemperatur'}, z('Warmwassertemperatur', 'sensor', '45.1', device_class='temperature', unit_of_measurement='°C'))]) == 'Die Warmwassertemperatur beträgt 45,1 Grad.')
-    ok('im Gespraech ist „das Licht“ unklar', P('Schalte das Licht aus', IM) == [])
+    ok('auch im Gespraech gilt der eigene Raum', P('Schalte das Licht aus', IM) == P('Schalte das Licht aus', H) != [])
     t1, t2 = [({'area': r_, 'domain': ['sensor']}, z('Fühler', 'sensor', w, device_class='temperature', unit_of_measurement='°C')) for r_, w in (('Schlafzimmer', '21.08'), ('Badezimmer', '20.0'))]
     p1, p2 = ({'name': 'Alex'}, z('Alex', 'person', 'home')), ({'name': 'Kim'}, z('Kim', 'person', 'not_home'))
     ok('Temperatur', direkt.antwort('Temperatur im Schlafzimmer.', [t1]) == 'Im Schlafzimmer sind es 21,1 Grad.' and direkt.antwort('Wie warm ist es im Schlafzimmer und Badezimmer?', [t1, t2]) == 'Im Schlafzimmer sind es 21,1 Grad und im Badezimmer 20 Grad.')
