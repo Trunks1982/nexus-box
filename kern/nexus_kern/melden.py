@@ -41,14 +41,21 @@ class Melder:
                 self._post = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 self._post.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
                 self._post.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(self.ip))
-            await self._melden(NEXUS, f'Nexus-Box {rechner()}', self.port, {'scheme': 'http', 'path': '/v1', 'version': '0.1'})
         except Exception as e:  # noqa: BLE001 - ohne Meldung geht alles andere weiter
             LOG.warning('mDNS nicht moeglich: %r', e)
             return
         if self._post:
             self._senden = asyncio.create_task(self._wiederholen())
-        if self.dienste:
-            self._warten = asyncio.create_task(self._dienste())
+        self._warten = asyncio.create_task(self._dienste())
+
+    async def _antwortet(self) -> bool:
+        """Nimmt die Box selbst schon Anfragen an? Beim Start tut sie das erst einen Augenblick spaeter."""
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', self.port), 2)
+            w.close()
+            return True
+        except (OSError, asyncio.TimeoutError):
+            return False
 
     def _verschicken(self, info, ende: bool = False) -> None:
         """Eine vollstaendige Meldung an alle im Netz; ende = abmelden."""
@@ -82,6 +89,12 @@ class Melder:
 
     async def _dienste(self) -> None:
         """Erst melden, wenn der Teil antwortet: Home Assistant fragt sofort nach und versucht es sonst nicht noch einmal."""
+        while not await self._antwortet():
+            await asyncio.sleep(.5)
+        try:
+            await self._melden(NEXUS, f'Nexus-Box {rechner()}', self.port, {'scheme': 'http', 'path': '/v1', 'version': '0.1'})
+        except Exception as e:  # noqa: BLE001
+            LOG.warning('mDNS: Box nicht gemeldet: %r', e)
         offen = dict(self.dienste)
         while offen:
             for titel, (port, art) in list(offen.items()):

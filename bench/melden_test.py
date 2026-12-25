@@ -24,6 +24,9 @@ async def bis(stimmt, sekunden=15):
 
 async def main():
     da, laeuft = set(), {'tts': False}
+    wach = [False]
+    async def antwortet(self): return wach[0]
+    echt_antwortet, m.Melder._antwortet = m.Melder._antwortet, antwortet
     def sehen(zeroconf, service_type, name, state_change):
         (da.discard if state_change == ServiceStateChange.Removed else da.add)(name)
     z = AsyncZeroconf(); b = AsyncServiceBrowser(z.zeroconf, [m.NEXUS, m.WYOMING], handlers=[sehen])
@@ -32,7 +35,8 @@ async def main():
     echter_name = m.rechner
     ip, r = socket.gethostbyname(socket.gethostname()), m.rechner()
     def box(p): return m.Melder(ip, p, {'Hören': (p + 1, 'asr'), 'Stimme': (p + 2, 'tts')}, dienstname)
-    a = box(1000); await a.starten(); await bis(lambda: len(da) == 2 and len(a.namen) == 2)
+    a = box(1000); await a.starten(); await asyncio.sleep(3)
+    ok('erst melden, wenn die Box antwortet', not da and not a.namen); wach[0] = True; await bis(lambda: len(da) == 2 and len(a.namen) == 2)
     ok('Box und Spracherkennung gemeldet', da == {f'Nexus-Box {r}.{m.NEXUS}', f'Nexus-Box {r} Hören.{m.WYOMING}'})
     laeuft['tts'] = True; await bis(lambda: len(da) == 3 and len(a.namen) == 3)
     ok('Stimme erst, wenn sie laeuft', a.namen.get(1002) == f'Nexus-Box {r} Stimme.{m.WYOMING}' and a.namen[1002] in da)
@@ -59,5 +63,8 @@ async def main():
     await b.async_cancel(); await z.async_close()
     m.socket.gethostname, m.rechner = lambda: 'mein_nas.fritz.box', echter_name
     ok('Rechnername', m.rechner() == 'mein-nas')
+    x = m.Melder(ip, 45678, {}, dienstname); x._antwortet = lambda: echt_antwortet(x)
+    vorher = await x._antwortet(); s = await asyncio.start_server(lambda r, w: w.close(), '0.0.0.0', 45678)
+    ok('merkt, ob sie antwortet', not vorher and await x._antwortet()); s.close()
     print(f'Melden: {gut}/{alle} richtig'); sys.exit(gut != alle)
 asyncio.run(main())
