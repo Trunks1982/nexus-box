@@ -1,0 +1,22 @@
+# Suchdienst der Box (SearXNG). Nur vom Rechner selbst erreichbar, fragt erst, wenn die Internetsuche auf der Webseite an ist.
+use_default_settings:
+  engines:
+    keep_only: [duckduckgo, brave, startpage, google, mojeek]
+general:
+  instance_name: Nexus-Box
+search:
+  safe_search: 1
+  default_lang: de
+  formats: [json]
+server:
+  limiter: false
+  image_proxy: false
+  public_instance: false
+outgoing:
+  request_timeout: 3.0
+  max_request_timeout: 4.0
+engines:
+  - {name: google, disabled: false}
+  - {name: mojeek, disabled: false}
+  - {name: brave, disabled: false}
+  - {name: startpage, disabled: false}

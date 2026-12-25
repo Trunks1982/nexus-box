@@ -1,0 +1,25 @@
+# Zusatz für NVIDIA-Karten (start.sh nimmt ihn von selbst dazu). Noch nicht auf einer echten NVIDIA-Karte getestet.
+# Voraussetzung: NVIDIA-Treiber ab Version 580 und NVIDIA Container Toolkit. Docker braucht Compose 2.24.4 oder neuer.
+services:
+  llm:
+    devices: !reset []   # /dev/dri gibt es auf NVIDIA-Rechnern nicht immer
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+  whisper:
+    devices: !reset []   # /dev/dri gibt es auf NVIDIA-Rechnern nicht immer
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    image: ghcr.io/ggml-org/whisper.cpp:main-cuda
+    entrypoint: ["/app/build/bin/whisper-server"]   # liegt hier an anderer Stelle
+  kern:   # nur zum Anzeigen von Speicher und Verbrauch auf der Webseite
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: utility

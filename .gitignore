@@ -1,0 +1,6 @@
+.env
+models/*
+!models/.gitkeep
+daten/
+.venv/
+__pycache__/

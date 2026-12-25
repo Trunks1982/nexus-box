@@ -1,0 +1,69 @@
+# Regeln des Nexus-Kerns. Alles hier ist ohne Programmieren anpassbar.
+# Nach Aenderungen den Dienst "kern" neu starten.
+
+# Strukturierte Eingabe: Zustandsabfragen kompakt, eine Zeile pro Geraet.
+ergebnisse_verdichten: true
+# Raum und Geraetetyp als feste Auswahl ins Schema schreiben. Im Test kein Gewinn, aber laengere Anfragen.
+feste_listen: false
+# Raum des Sprachgeraets direkt an den gesprochenen Satz haengen.
+raum_beim_satz: true
+
+# Gegenprobe: passt das Werkzeug zum Tunwort im Satz (auf/zu/aus)?
+gegenprobe:
+  - werkzeug: HassTurnOn
+    satz: '(schlie(ss|ß)|\bzu\s*[.!?]?\s*$|zumach|runter\b|\bclose|\bshut|\blower)'
+    ausser: '(\bauf|\bunlock|\bopen)'
+    nicht_domain: [light, lock, media_player]
+    dann: HassTurnOff
+  - werkzeug: HassTurnOff
+    satz: '(\b(ö|oe)ffne|aufmach|\bauf\b|\bhoch\b|\bopen|\braise)'
+    ausser: '(schlie(ss|ß)|\bunlock|\bzu\s*[.!?]?\s*$|\bclose|\bshut)'
+    nicht_domain: [light, lock]
+    dann: HassTurnOn
+  - werkzeug: HassMediaPause
+    satz: '(\baus\b|ausschalt|ausmach|turn\w*\s+off|switch\w*\s+off|power\w*\s+off|\boff\b)'
+    ausser: '(pause|anhalt|stopp)'
+    dann: HassTurnOff
+
+# Werkzeuge vor dem Modell verstecken (Name ohne Praefix bzw. Anfang des vollen Namens).
+# Alle in Home Assistant freigegebenen Skripte sind nutzbar. Nicht gewollt? ausblenden_praefix: [script__]
+ausblenden: []
+ausblenden_praefix: []
+
+# So viele Tokens duerfen Prompt, Geraete und Werkzeuge belegen (Kontext: 8192). Wird es mehr, kuerzt der
+# Kern die Beschreibungen der Skripte.
+platz_fuer_werkzeuge: 7000
+
+# Klarere Beschreibungen fuer Werkzeuge. felder: Text = neue Beschreibung, null = Feld ausblenden.
+kurzfassung:
+  HassTurnOn:
+    beschreibung: "Einschalten oder ÖFFNEN: Licht, Schalter, Gerät AN; Rollo, Vorhang, Garagentor, Tor, Ventil AUF/öffnen/hoch; Schloss abschließen (lock). Turns on or OPENS (covers, curtains, garage doors, gates, valves up/open); locks a lock."
+  HassTurnOff:
+    beschreibung: "Ausschalten oder SCHLIESSEN: Licht, Schalter, Gerät AUS; Rollo, Vorhang, Garagentor, Tor, Ventil ZU/schließen/runter; Schloss aufschließen (unlock). Turns off or CLOSES/shuts (covers, curtains, garage doors, gates, valves down/closed); unlocks a lock."
+  HassLightSet:
+    beschreibung: "Stellt FARBE oder HELLIGKEIT einer Lampe sofort ein. Vorher nicht nachsehen, ob die Lampe das kann: einfach aufrufen, das Werkzeug meldet sich sonst. Sets color or brightness of a light directly."
+  HassStopMoving:
+    beschreibung: "Hält ein Rollo, Tor oder Ventil an, das sich GERADE BEWEGT (nur bei stopp/anhalten). Stops a cover/valve that is currently moving. Never use it to open or close."
+  HassSetPosition:
+    beschreibung: "Stellt Rollo, Vorhang oder Ventil auf eine bestimmte PROZENT-Position. Only when a specific percentage/position is requested."
+  HassMediaNext:
+    beschreibung: "Springt zum NÄCHSTEN Titel (nächstes Lied, überspringen, weiter). Skips to the NEXT track (skip, next song)."
+  HassMediaPrevious:
+    beschreibung: "Geht zum VORHERIGEN Titel zurück (nur wenn ausdrücklich zurück/vorheriges Lied gewünscht). Goes back to the PREVIOUS track only when explicitly asked."
+  schedule_command:
+    beschreibung: "Führt einen Befehl erst SPÄTER aus ('in 10 Minuten', 'in einer Stunde'); jetzt passiert nichts. Bei 'FÜR 10 Minuten an' dagegen: jetzt sofort einschalten UND hiermit das Ausschalten nach 10 Minuten planen."
+
+# Fragen ohne Werkzeugaufruf: einmal nachhaken, damit keine Zustaende geraten werden.
+fragen_brauchen_werkzeug: true
+
+# Fruehere Gespraechsrunden, die das Modell noch sieht.
+verlauf_runden: 2
+
+# --- Nur fuer eigene Skripte (optional) ---
+# Skript-Felder mit diesem Namen bekommen immer den woertlichen Satz des Nutzers
+satz_felder: [nutzer_satz]
+# Skripte, deren Antwort ohne weiteren Modelldurchlauf gesprochen wird, und das Feld mit dem Text
+fertige_antwort_werkzeuge: []
+fertige_antwort_felder: [antwort]
+# Bei Fragen ein anderes Werkzeug nehmen, z. B. {tuer_abschliessen: tuer_status}
+frage_umleitung: {}
