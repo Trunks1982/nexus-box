@@ -25,7 +25,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
-from . import technik
+from . import technik, umzug
 from .logik import Kern, Regeln, _text
 from .einrichtung import Einrichtung, Problem
 from .einstellungen import PROMPT, LAENGEN, Einstellungen
@@ -175,22 +175,10 @@ def _alles() -> dict:
             'faehigkeiten': kern.e.faehigkeiten(kern.angebot), 'prompt_standard': PROMPT}
 
 
-@app.get('/einstellungen')
-async def einstellungen_lesen():
-    return _alles()
-
-
-@app.put('/einstellungen')
-async def einstellungen_aendern(request: Request):
+def _uebernehmen(neu: dict) -> None:
+    """Einstellungen pruefen, speichern und sofort anwenden."""
     global _einlesen
-    try:
-        geaendert = kern.e.aendern(await request.json())
-    except ValueError as e:  # auch kaputtes JSON
-        text = 'Ungültige Einstellungen.' if isinstance(e, json.JSONDecodeError) else str(e)
-        return JSONResponse({'error': {'message': text}}, status_code=400)
-    except OSError as e:
-        LOG.warning('Einstellungen nicht gespeichert: %s', e)
-        return JSONResponse({'error': {'message': 'Speichern hat nicht geklappt.'}}, status_code=500)
+    geaendert = kern.e.aendern(neu)
     anwenden()
     if geaendert:
         LOG.info('Einstellungen geaendert: %s', ', '.join(sorted(geaendert)))
@@ -198,7 +186,54 @@ async def einstellungen_aendern(request: Request):
         if _einlesen:
             _einlesen.cancel()
         _einlesen = asyncio.create_task(kern.aufwaermen(2))
+
+
+@app.get('/einstellungen')
+async def einstellungen_lesen():
     return _alles()
+
+
+@app.put('/einstellungen')
+async def einstellungen_aendern(request: Request):
+    try:
+        _uebernehmen(await request.json())
+    except ValueError as e:  # auch kaputtes JSON
+        text = 'Ungültige Einstellungen.' if isinstance(e, json.JSONDecodeError) else str(e)
+        return JSONResponse({'error': {'message': text}}, status_code=400)
+    except OSError as e:
+        LOG.warning('Einstellungen nicht gespeichert: %s', e)
+        return JSONResponse({'error': {'message': 'Speichern hat nicht geklappt.'}}, status_code=500)
+    return _alles()
+
+
+# ---------------- Sicherung und Umzug ----------------
+@app.get('/umzug')
+async def umzug_holen():
+    return JSONResponse(umzug.packen(kern, stimmen), headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/umzug')
+async def umzug_einspielen(request: Request):
+    roh = bytearray()
+    async for teil in request.stream():
+        roh += teil
+        if len(roh) > umzug.MAX_BYTES:
+            return JSONResponse({'error': {'message': 'Die Datei ist zu groß.'}}, status_code=413)
+    try:
+        neu = umzug.pruefen(json.loads(roh), kern, stimmen)
+    except (ValueError, RecursionError) as e:
+        text = str(e) if type(e) is ValueError else 'Das ist keine Sicherung einer Nexus-Box.'
+        return JSONResponse({'error': {'message': text}}, status_code=400)
+    try:
+        if neu['stimmen']:
+            stimmen.einspielen(*neu['stimmen'])
+        kern.lernen.einspielen(neu['gelernt'])
+        _uebernehmen(neu['einstellungen'])
+    except OSError as e:
+        LOG.warning('Sicherung nicht vollstaendig gespeichert: %s', e)
+        return JSONResponse({'error': {'message': 'Speichern hat nicht geklappt.'}}, status_code=500)
+    LOG.info('Sicherung eingespielt')
+    return {'personen': len(neu['stimmen'][0]) if neu['stimmen'] else 0, 'gelernt': len(neu['gelernt']), 'hinweis': neu['hinweis'], **_alles()}
 
 
 async def _lebt_http(url: str) -> bool:

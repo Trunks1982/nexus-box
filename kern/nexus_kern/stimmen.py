@@ -208,6 +208,21 @@ class Stimmen:
             self.dazu_vergessen(name)
             self.speichern()
 
+    def einspielen(self, personen: dict, dazu: dict) -> None:
+        """Geprueftes aus einer Sicherung (umzug.py). Gleiche Namen werden ersetzt, andere Personen bleiben."""
+        alt = self.profile, self.dazu
+        self.profile = {**self.profile, **personen}
+        self.dazu = {**{n: g for n, g in self.dazu.items() if n not in personen}, **dazu}
+        self._stand = {}
+        for x in self.frisch:
+            if x['zugeordnet'] in personen:
+                x['zugeordnet'] = None
+        try:
+            self.speichern()
+        except OSError:
+            self.profile, self.dazu = alt
+            raise
+
     # ---------- Ergebnis eines Satzes ----------
     def gehoert(self, text: str, e: list[float] | None, sekunden: float) -> None:
         eintrag = {'text': _norm(text), 'zeit': time.time(), 'name': None, 'werte': {}, 'anlernen': None}

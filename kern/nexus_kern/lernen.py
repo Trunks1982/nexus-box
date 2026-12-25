@@ -147,6 +147,15 @@ class Lernen:
         self._speichern()
         LOG.info('Gelernt: jetzt %d Eintraege', len(self.eintraege))
 
+    def einspielen(self, liste: list[dict]) -> None:
+        """Geprueftes aus einer Sicherung (umzug.py). Zum selben Satz im selben Raum gilt die Sicherung."""
+        if not liste:
+            return
+        rest = [e for e in self.eintraege if not any(e['raum'] == n['raum'] and aehnlich(e['satz'], n['satz']) for n in liste)]
+        neu = [{'id': uuid.uuid4().hex[:12], **n, 'zeit': int(time.time()), 'genutzt': 0} for n in liste]
+        self.eintraege = (rest + neu)[-MAX:]
+        self._speichern()
+
     def genutzt(self, e: dict) -> None:
         e['genutzt'] = e.get('genutzt', 0) + 1
         self._speichern()

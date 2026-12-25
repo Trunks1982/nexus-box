@@ -67,7 +67,13 @@ Wer lieber alles von Hand macht:
 - **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Volume `modelle` der Box liegt (zum Beispiel `docker compose cp modell.gguf kern:/models/`, danach die Box neu starten).
 - **Technik:** Welche Modelle und Programme laufen (Name, Größe, Version), was gespeichert ist und was den Rechner verlässt
 - **Updates:** nach neuen Versionen der Programme suchen und sie installieren (siehe unten)
-- **System:** Live-Verbindung zu Home Assistant, Box neu starten, Schlüssel, Mitschreiben zur Fehlersuche, Zurücksetzen
+- **System:** Live-Verbindung zu Home Assistant, Box neu starten, Schlüssel, Mitschreiben zur Fehlersuche, Sicherung, Zurücksetzen
+
+## Sicherung und Umzug
+Auf der Einstellungsseite unter *System* bei *Sicherung und Umzug*: *Herunterladen* speichert Einstellungen, Stimmprofile und Gelerntes in einer Datei, *Einspielen* übernimmt sie auf derselben oder einer anderen Box.
+- Nicht dabei sind der Zugang zu Home Assistant, die gewählte Grafikkarte und das Sprachmodell. Das richtet jede Box selbst ein.
+- Beim Einspielen werden die Einstellungen und Stimmen mit gleichem Namen ersetzt. Andere Stimmen und anderes Gelerntes bleiben.
+- Die Datei ist unverschlüsselt und enthält Stimmprofile, also nicht weitergeben. Wer den Schlüssel der Box kennt (`sk-1` kennt jeder), kann sie im Heimnetz auch herunterladen. Wer das nicht möchte, setzt einen eigenen Schlüssel.
 
 ## Stimmen erkennen (optional)
 Auf der Einstellungsseite unter *Stimmen* einen Namen eingeben, *Anlernen* klicken und am Sprachgerät sechs Sätze sagen. Danach weiß die Box, wer spricht, zum Beispiel bei „Was steht bei mir morgen an?“. Voraussetzung: Der Assistent in Home Assistant benutzt die Spracherkennung dieser Box (Port 10300).

@@ -123,6 +123,7 @@ footer{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:ce
 <div class="karte"><div class="zeile"><div>Einrichtungs-Assistent<small>Führt noch einmal durch alle Schritte. Vorhandenes bleibt erhalten.</small></div><button class="k" id="a_auf">Öffnen</button></div></div>
 <div class="karte" id="hw_k" hidden><div class="zeile"><div>Grafikkarte wechseln<small>Zurzeit: <span id="hw_jetzt"></span> Nach einem Umbau hier die neue Karte auswählen.</small></div><button class="k" id="hw_auf">Ändern</button></div></div>
 <div class="karte"><div class="zeile"><div>Box neu starten<small id="n_info">Dauert etwa eine halbe Minute. Nur die Box startet neu, nicht der Rechner.</small></div><button class="k" id="neu">Neu starten</button></div></div>
+<div class="karte"><h3>Sicherung und Umzug</h3><p class="info">Einstellungen, Stimmen und Gelerntes in einer Datei, zum Aufheben oder für eine andere Box. Der Zugang zu Home Assistant ist nicht dabei. Die Datei gut aufbewahren: Sie enthält die Stimmprofile.</p><div class="reihe"><button class="k" id="um_ab">Herunterladen</button><button class="k" id="um_auf">Einspielen</button></div><input type="file" id="um_datei" accept=".json,application/json" aria-label="Sicherung auswählen" hidden><p class="info" id="um_info" role="status" style="margin:12px 0 0" hidden></p></div>
 <div class="karte"><div class="zeile"><div>Auf Vorgaben zurücksetzen<small>Angelernte Stimmen bleiben erhalten.</small></div><button class="k" id="reset">Zurücksetzen</button></div></div></section>
 </main>
 <footer><a href="https://github.com/Trunks1982/nexus-box/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT-Lizenz</a><a href="https://github.com/Trunks1982" target="_blank" rel="noreferrer">GitHub: Trunks1982</a><a class="k" href="https://www.paypal.com/donate/?hosted_button_id=H94LZRQW9PFQ4" target="_blank" rel="noreferrer">♥ Spenden</a></footer></div><div id="melde" role="status" hidden></div>
@@ -155,6 +156,12 @@ async function setze(o,t){const fok=document.activeElement&&document.activeEleme
 for(const n of['stimmen','mitschreiben','lernen','internet','update_suche','bestaetigung','prompt_box'])$('s_'+n).onchange=e=>setze({[n]:e.target.checked});
 for(const n of['schwelle','verlauf']){$('s_'+n).oninput=texte;$('s_'+n).onchange=e=>setze({[n]:+e.target.value})}
 $('s_anweisung').oninput=texte;$('anwspeichern').onclick=()=>setze({anweisung:$('s_anweisung').value});
+/* Sicherung und Umzug */
+$('um_ab').onclick=async()=>{try{const d=await ruf('GET','/umzug'),a=el('a'),t=new Date(),z=x=>String(x).padStart(2,'0');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download='nexus-box-sicherung-'+t.getFullYear()+'-'+z(t.getMonth()+1)+'-'+z(t.getDate())+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)}catch(e){fehler(e)}};
+$('um_auf').onclick=()=>$('um_datei').click();
+$('um_datei').onchange=async()=>{const f=$('um_datei').files[0];$('um_datei').value='';if(!f)return;const sag=t=>{$('um_info').textContent=t;$('um_info').hidden=false};if(f.size>2e7){sag('Die Datei ist zu groß.');return}let d;try{d=JSON.parse(await f.text())}catch(e){sag('Das ist keine Sicherung einer Nexus-Box.');return}
+if(!confirm('Sicherung einspielen? Die Einstellungen dieser Box werden ersetzt, ebenso Stimmen mit gleichem Namen. Andere Stimmen bleiben.'))return;
+try{const r=await ruf('POST','/umzug',d);pOffen=false;malen(r);sag('Eingespielt: Einstellungen, '+(r.personen==1?'1 Stimme':r.personen+' Stimmen')+' und '+(r.gelernt==1?'1 gelernter Satz':r.gelernt+' gelernte Sätze')+'. '+r.hinweis)}catch(e){if(e.code&&e.code!=401)sag(e.message);else fehler(e)}};
 $('reset').onclick=()=>confirm('Alle Einstellungen auf die Vorgaben zurücksetzen?')&&setze(E.vorgabe,'Zurückgesetzt');
 $('keys').onclick=()=>schluessel($('key').value);$('fks').onclick=()=>schluessel($('fk').value);$('fk').onkeydown=e=>{if(e.key=='Enter')$('fks').click()};$('key').value=key;
 
