@@ -30,7 +30,7 @@ fi
 if [ -z "$ZEIGEN" ]; then
   echo "Installiert wird der neueste stabile NVIDIA-Treiber für ${PRETTY_NAME:-$ID}. Danach muss der Rechner neu gestartet werden."
   read -rp "Fortfahren? [j/N] " a </dev/tty || a=n
-  case $a in j|J|ja|Ja) ;; *) echo "Abgebrochen, es wurde nichts verändert. Ohne NVIDIA-Karte weitermachen: in .env GRAFIK=amd eintragen."; exit 1;; esac
+  case $a in j|J|ja|Ja) ;; *) echo "Abgebrochen, es wurde nichts verändert. Ohne NVIDIA-Karte weitermachen: auf der Webseite der Box „Prozessor“ wählen."; exit 1;; esac
 fi
 echo "Treiber:"
 case $ART in
@@ -80,4 +80,4 @@ fi
 V=$(modinfo -F version nvidia 2>/dev/null | cut -d. -f1 || true)
 if [ -n "$V" ] && [ "$V" -lt "$MIN" ]; then anleitung "Dein System bietet nur Treiber $V an, die Box braucht mindestens $MIN. Bitte nach Anleitung installieren:"; fi
 [ -n "$V" ] || echo "Achtung: Der Treiber ist noch nicht fertig gebaut. Warte vor dem Neustart, bis 'modinfo -F version nvidia' eine Nummer zeigt."
-echo "Fertig${V:+, Treiber $V}. Jetzt den Rechner neu starten und danach ./einrichten.sh ausführen."
+echo "Fertig${V:+, Treiber $V}. Jetzt den Rechner neu starten und danach auf der Webseite der Box „NVIDIA“ wählen."

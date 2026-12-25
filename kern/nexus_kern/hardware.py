@@ -1,0 +1,193 @@
+"""Erster Schritt der Einrichtung: Womit soll die Box rechnen? Laedt danach die passenden Modelle und laesst den Helfer
+die uebrigen Teile starten. Der Kern selbst kann Docker nicht steuern, er legt nur ein festes Wort in /steuerung ab."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import shutil
+import time
+from pathlib import Path
+
+import httpx
+
+LOG = logging.getLogger('nexus_kern')
+HF = 'https://huggingface.co/'
+KARTEN = ('amd', 'nvidia', 'prozessor')
+FRIST = 3600  # laenger braucht der Helfer fuer keinen Schritt
+HOEREN = [('ggml-large-v3-turbo-q8_0.bin', HF + 'ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin', 874188075,
+           '317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1', 'Spracherkennung'),
+          ('ggml-silero-v6.2.0.bin', HF + 'ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin', 885098,
+           '2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987', 'Sprachfilter')]
+GROSS = ('Qwen3.5-4B-Q4_K_M.gguf', HF + 'unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf', 2740937888,
+         '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4', 'Sprachmodell')
+KLEIN = ('Qwen3.5-2B-Q4_K_M.gguf', HF + 'unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf', 1280835840,
+         'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223', 'Sprachmodell')
+TEXTE = {
+    'docker': 'Der Helfer erreicht Docker nicht. Bei Podman muss DOCKER_SOCK auf die Podman-Schnittstelle zeigen (siehe README).',
+    'pakete': 'Die Programme ließen sich nicht herunterladen. Ist das Internet da und genug Platz auf der Festplatte?',
+    'amd': 'Mit dieser Karte ließ sich die Box nicht starten. Steckt wirklich eine AMD- oder Intel-Karte im Rechner?',
+    'nvidia': 'Mit der NVIDIA-Karte ließ sich die Box nicht starten. Meist fehlt der Treiber oder das NVIDIA Container Toolkit (siehe README).',
+    'prozessor': 'Die Box ließ sich nicht starten. Mehr steht im Protokoll des Helfers.',
+}
+
+
+class Fehler(Exception):
+    """Mit einem Text, der so auf der Webseite stehen darf."""
+
+
+def gefunden(pci: str = '/sys/bus/pci/devices') -> list[str]:
+    """Welche Hersteller von Grafikkarten stecken im Rechner?"""
+    out = set()
+    for d in Path(pci).glob('*'):
+        try:
+            if (d / 'class').read_text().startswith('0x03'):
+                out.add({'0x10de': 'nvidia', '0x1002': 'amd', '0x8086': 'intel'}.get((d / 'vendor').read_text().strip(), ''))
+        except OSError:
+            pass
+    return sorted(out - {''})
+
+
+class Hardware:
+    def __init__(self, datei: Path, steuerung: Path, modelle: Path, neustart, http: httpx.AsyncClient | None = None):
+        self.datei, self.steuerung, self.modelle, self.neustart = datei, steuerung, modelle, neustart
+        self.http = http or httpx.AsyncClient(timeout=60, follow_redirects=True)
+        self.karte: str | None = None    # fertig eingerichtet
+        self.wunsch: str | None = None   # wird gerade eingerichtet
+        self.fehler = self.text = ''
+        self.geladen = self.gesamt = 0
+        self._aufgabe: asyncio.Task | None = None
+        try:
+            d = json.loads(datei.read_text())
+            self.karte, self.wunsch = (d.get(k) if d.get(k) in KARTEN else None for k in ('karte', 'wunsch'))
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def _speichern(self) -> None:
+        neu = self.datei.with_suffix('.neu')
+        neu.write_text(json.dumps({'karte': self.karte, 'wunsch': self.wunsch}))
+        neu.replace(self.datei)
+
+    @property
+    def laeuft(self) -> bool:
+        return bool(self._aufgabe and not self._aufgabe.done())
+
+    def starten(self) -> None:
+        """Beim Start des Kerns: eine unterbrochene Einrichtung weitermachen."""
+        if self.wunsch:
+            self._los()
+
+    def waehlen(self, karte) -> None:
+        if karte not in KARTEN:
+            raise Fehler('Diese Auswahl gibt es nicht.')
+        if self.laeuft:
+            raise Fehler('Die Einrichtung läuft gerade schon.')
+        self.wunsch = karte
+        self._speichern()
+        self._los()
+
+    def _los(self) -> None:
+        self.fehler, self.text, self.geladen, self.gesamt = '', 'Einen Moment …', 0, 0
+        self._aufgabe = asyncio.create_task(self._einrichten())
+
+    async def _einrichten(self) -> None:
+        karte = self.wunsch
+        try:
+            if not (self.steuerung / 'bereit').exists():
+                for _ in range(20):  # beim allerersten Start ist der Helfer manchmal etwas spaeter fertig
+                    await asyncio.sleep(1)
+                    if (self.steuerung / 'bereit').exists():
+                        break
+                else:
+                    raise Fehler(TEXTE['docker'])
+            self._signal(f'{karte} laden')  # die Programme laedt der Helfer gleichzeitig
+            dateien = [KLEIN] if karte == 'prozessor' else [GROSS, *HOEREN]
+            offen = [d for d in dateien if not self._da(d)]
+            self.gesamt = sum(d[2] for d in offen)
+            if self.gesamt > shutil.disk_usage(self.modelle).free:
+                raise Fehler(f'Der Platz auf der Festplatte reicht nicht. Die Modelle brauchen noch {self.gesamt / 1e9:.0f} GB.')
+            for d in offen:
+                self.text = f'Lade: {d[4]}'
+                await self._laden(d)
+            self.text = 'Lade die Programme und starte sie. Das dauert beim ersten Mal einige Minuten …'
+            ab = int(time.time())
+            self._signal(f'{karte} start')
+            await self._warten(karte, ab)
+        except Fehler as e:
+            self.fehler = str(e)
+        except (httpx.HTTPError, OSError) as e:
+            LOG.warning('Einrichtung der Hardware: %r', e)
+            self.fehler = 'Das Herunterladen wurde unterbrochen. Noch einmal versuchen macht an derselben Stelle weiter.'
+        else:
+            self.karte, self.wunsch, self.text = karte, None, 'Fertig, die Box startet neu …'
+            self._speichern()
+            LOG.info('Eingerichtet fuer %s', karte)
+            self.neustart()
+            return
+        self.text = ''
+        self.wunsch = None  # nach einem Neustart nicht von selbst in denselben Fehler laufen
+        self._speichern()
+
+    def _signal(self, wort: str) -> None:
+        neu = self.steuerung / 'karte.neu'
+        neu.write_text(wort)
+        neu.replace(self.steuerung / 'karte')
+
+    async def _warten(self, karte: str, ab: int) -> None:
+        ende = time.time() + FRIST
+        while time.time() < ende:
+            await asyncio.sleep(1)
+            try:
+                d = json.loads((self.steuerung / 'hardware.json').read_text())
+            except (OSError, ValueError):
+                continue
+            if d.get('karte') != karte or d.get('zeit', 0) < ab or (self.steuerung / 'karte').exists():
+                continue  # noch die Antwort auf das vorige Signal
+            if d['zustand'] == 'fertig':
+                return
+            if d['zustand'] == 'fehler':
+                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else karte, TEXTE['prozessor']))
+        raise Fehler('Der Helfer antwortet nicht.')
+
+    # ---------- Modelle laden ----------
+    def _da(self, d) -> bool:
+        p = self.modelle / d[0]
+        return p.exists() and p.stat().st_size == d[2]
+
+    async def _laden(self, d) -> None:
+        name, url, groesse, summe, _ = d
+        teil = self.modelle / (name + '.teil')
+        ab = teil.stat().st_size if teil.exists() else 0
+        if ab > groesse:
+            teil.unlink()
+            ab = 0
+        if ab < groesse:
+            async with self.http.stream('GET', url, headers={'Range': f'bytes={ab}-'} if ab else {}) as r:
+                r.raise_for_status()
+                if ab and r.status_code != 206:  # der Anbieter faengt von vorn an
+                    ab = 0
+                vorher = self.geladen
+                self.geladen = vorher + ab
+                with teil.open('ab' if ab else 'wb') as f:
+                    async for stueck in r.aiter_bytes(1 << 20):
+                        f.write(stueck)
+                        self.geladen += len(stueck)
+        else:
+            self.geladen += ab
+
+        def pruefen() -> bool:
+            with teil.open('rb') as f:
+                return hashlib.file_digest(f, 'sha256').hexdigest() == summe
+        self.text = f'Prüfe: {d[4]}'
+        if not await asyncio.to_thread(pruefen):
+            teil.unlink()
+            raise Fehler('Eine Datei kam beschädigt an. Bitte noch einmal versuchen.')
+        os.replace(teil, self.modelle / name)
+
+    def stand(self) -> dict:
+        da = gefunden()
+        vorschlag = 'nvidia' if 'nvidia' in da else 'amd' if da else 'prozessor'
+        return {'noetig': not self.karte, 'karte': self.karte, 'wunsch': self.wunsch, 'laeuft': self.laeuft, 'gefunden': da, 'vorschlag': vorschlag,
+                'text': self.text, 'fehler': self.fehler, 'geladen': self.geladen, 'gesamt': self.gesamt}

@@ -1,0 +1,61 @@
+# Die Teile der Box, die der Helfer startet. Dazu kommt immer genau eine der Dateien teile.<karte>.yaml
+services:
+  llm:
+    restart: unless-stopped
+    network_mode: host
+    security_opt: ["label=disable"]
+    volumes: ["modelle:/models:ro"]
+
+  whisper:
+    restart: unless-stopped
+    network_mode: host
+    security_opt: ["label=disable"]
+
+  piper:
+    image: docker.io/rhasspy/wyoming-piper:latest
+    restart: unless-stopped
+    network_mode: host
+    command: --voice ${PIPER_STIMME} --uri tcp://0.0.0.0:${PIPER_PORT} --data-dir /data
+    volumes: ["piper:/data"]
+    security_opt: ["label=disable"]
+
+  # Internetsuche (SearXNG). Sucht nur, wenn sie auf der Webseite eingeschaltet ist.
+  suche:
+    image: docker.io/searxng/searxng:latest
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GRANIAN_HOST: 127.0.0.1
+      GRANIAN_PORT: "${SUCHE_PORT}"
+      SEARXNG_SECRET: nur-auf-diesem-rechner-erreichbar
+    configs: [{source: suche, target: /etc/searxng/settings.yml}]
+    security_opt: ["label=disable"]
+
+configs:
+  suche:
+    content: |
+      use_default_settings:
+        engines:
+          keep_only: [duckduckgo, brave, startpage, google, mojeek]
+      general:
+        instance_name: Nexus-Box
+      search:
+        safe_search: 1
+        default_lang: de
+        formats: [json]
+      server:
+        limiter: false
+        image_proxy: false
+        public_instance: false
+      outgoing:
+        request_timeout: 3.0
+        max_request_timeout: 4.0
+      engines:
+        - {name: google, disabled: false}
+        - {name: mojeek, disabled: false}
+        - {name: brave, disabled: false}
+        - {name: startpage, disabled: false}
+
+volumes:
+  piper:
+  modelle: {name: "${NEXUS_PROJEKT}_modelle", external: true}

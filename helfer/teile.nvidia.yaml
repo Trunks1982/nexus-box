@@ -1,0 +1,13 @@
+# NVIDIA (CUDA). Braucht den Treiber ab Version 580 und das NVIDIA Container Toolkit. Noch nicht auf einer echten Karte getestet.
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    environment: {NVIDIA_DRIVER_CAPABILITIES: "compute,utility"}   # utility: Werte der Karte für die Webseite
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: all, capabilities: [gpu]}]}}}
+    command: --models-dir /models --models-max 1 --jinja -ngl 99 -c 8192 -np 1 --reasoning-budget 0 --host 127.0.0.1 --port ${LLM_PORT}
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-cuda
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: all, capabilities: [gpu]}]}}}
+    volumes: ["modelle:/models:ro"]
+    entrypoint: ["/app/build/bin/whisper-server"]   # liegt hier an anderer Stelle
+    command: -m /models/ggml-large-v3-turbo-q8_0.bin --vad -vm /models/ggml-silero-v6.2.0.bin -vp 200 -l de -nt -sns --host 127.0.0.1 --port ${WHISPER_INTERN}

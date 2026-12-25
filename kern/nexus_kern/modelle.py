@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -16,6 +17,7 @@ LOG = logging.getLogger('nexus_kern')
 # Ergebnis eines Vergleichs mit deutschen Hausbefehlen
 HINWEISE = {
     'Qwen3.5-4B-Q4_K_M': 'Empfohlen: im Vergleich am zuverlässigsten und schnell.',
+    'Qwen3.5-2B-Q4_K_M': 'Klein und schnell, gedacht für Rechner ohne Grafikkarte. Versteht öfter etwas falsch.',
     'gemma-4-E4B-it-Q4_K_M': 'Im Vergleich etwas mehr Fehler als die Empfehlung.',
     'Qwen3-8B-Q4_K_M': 'Größer, im Vergleich aber nicht zuverlässiger.',
     'Ministral-3-8B-Instruct-2512-Q4_K_M': 'Größer, im Vergleich aber nicht zuverlässiger.',
@@ -56,10 +58,14 @@ def nvidia_lesen(ausgabe: str) -> dict | None:
 
 
 def _nvidia() -> dict | None:
-    """nvidia-smi legt der NVIDIA-Treiber in den Container (compose.nvidia.yaml). Hoechstens alle 2 Sekunden fragen."""
+    """nvidia-smi legt der NVIDIA-Treiber in den Container ; sonst schreibt der Helfer ihre Ausgabe auf. Hoechstens alle 2 Sekunden fragen."""
     global _nv_zuletzt
     if not shutil.which('nvidia-smi'):
-        return None
+        p = Path(os.environ.get('NEXUS_STEUERUNG', '/steuerung')) / 'nvidia.csv'
+        try:
+            return nvidia_lesen(p.read_text()) if time.time() - p.stat().st_mtime < 60 else None
+        except (OSError, UnicodeError):
+            return None
     if time.monotonic() - _nv_zuletzt[0] > 2 or not _nv_zuletzt[0]:
         try:
             r = subprocess.run(['nvidia-smi', '--query-gpu=' + NV_FELDER, '--format=csv,noheader,nounits'],
@@ -128,6 +134,11 @@ class Modelle:
             neu.replace(self.datei)
         except OSError as e:
             LOG.warning('Modellwahl nicht gespeichert: %s', e)
+
+    def vergessen(self) -> None:
+        self.braucht = {}
+        self.kern.llm_modell = ''
+        self._speichern()
 
     async def _server(self) -> dict[str, str] | None:
         """-> {Modell: Zustand}; None, wenn der Modell-Server nicht wechseln kann oder nicht antwortet."""

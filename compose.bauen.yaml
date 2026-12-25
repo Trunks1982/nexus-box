@@ -1,0 +1,5 @@
+# Zum Mitentwickeln, baut die beiden eigenen Pakete selbst:
+#   docker compose -f compose.yaml -f compose.bauen.yaml up -d --build
+services:
+  kern: {build: ./kern}
+  helfer: {build: ./helfer}

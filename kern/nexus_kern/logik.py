@@ -388,6 +388,13 @@ class Kern:
         domains = args.get('domain') or []
         if isinstance(domains, str):
             domains = [domains]
+        if kurz(name) == 'HassLightSet' and not any(args.get(k) is not None for k in ('brightness', 'color', 'temperature')):
+            # Kleine Modelle nehmen gern das Werkzeug zum Dimmen, ohne einen Wert: das wuerde nichts bewirken
+            an, aus = re.search(r'\b(an|anmachen|anschalten|einschalten)\b|\blicht machen\b|\bschalt\w*\b.*\bein\b', satz, re.I), re.search(r'\b(aus|ausmachen|ausschalten)\b', satz, re.I)
+            ziel = next((e for e in erlaubt if kurz(e) == ('HassTurnOff' if aus else 'HassTurnOn')), None) if bool(an) != bool(aus) else None
+            if ziel:
+                LOG.info('Gegenprobe: %s ohne Wert -> %s', name, ziel)
+                return ziel
         for r in self.r.gegenprobe:
             if kurz(name) != r['werkzeug']:
                 continue

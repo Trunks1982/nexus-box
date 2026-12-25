@@ -1,75 +1,38 @@
-# Nexus-Box: lokaler Sprachassistent für Home Assistant. Einstellungen in .env, Einrichtung mit ./einrichten.sh
-name: nexusbox
+# Nexus-Box: lokaler Sprachassistent für Home Assistant.
+# Starten mit:  docker compose up -d      Danach im Browser:  http://<IP dieses Rechners>:8090
+# Alles Weitere (Grafikkarte, Sprachmodell, Home Assistant) geht dort. Diese eine Datei genügt.
+name: ${NEXUS_PROJEKT:-nexusbox}
 services:
-  llm:
-    image: ${LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-vulkan}
-    restart: unless-stopped
-    network_mode: host
-    devices: ["/dev/dri:/dev/dri"]
-    security_opt: ["label=disable"]
-    volumes: ["./models:/models:ro"]
-    command: >
-      --models-dir /models --models-max 1
-      --jinja -ngl 99 -c 8192 -np 1 --reasoning-budget 0
-      --host 127.0.0.1 --port ${LLM_PORT:-18080}
-
   kern:
-    build: ./kern
+    image: ${KERN_IMAGE:-ghcr.io/trunks1982/nexus-box:latest}
     restart: unless-stopped
     network_mode: host
-    depends_on: [llm]
-    environment:
-      NEXUS_LLM_URL: http://127.0.0.1:${LLM_PORT:-18080}
-      NEXUS_LLM_MODELL: "${LLM_MODELL:-Qwen3.5-4B-Q4_K_M.gguf}"
-      NEXUS_PORT: "${KERN_PORT:-8090}"
-      NEXUS_MDNS: "${MDNS:-1}"
-      NEXUS_STT_PORT: "${WHISPER_PORT:-10300}"
-      NEXUS_STT_ZIEL: "127.0.0.1:${WHISPER_INTERN:-10301}"
-      NEXUS_STT_ART: "${WHISPER_ART:-karte}"
-      NEXUS_STT_MODELL: "${WHISPER_DATEI:-ggml-large-v3-turbo-q8_0.bin}"   # nur zum Anzeigen
-      NEXUS_TTS_STIMME: "${PIPER_STIMME:-de_DE-thorsten-high}"               # nur zum Anzeigen
-      NEXUS_TTS_PORT: "${PIPER_PORT:-10200}"
-      NEXUS_STIMM_SCHWELLE: "${STIMM_SCHWELLE:-0.53}"
-      NEXUS_SUCHE: "http://127.0.0.1:${SUCHE_PORT:-18888}"
-      NEXUS_BOX_ADRESSE: "${BOX_ADRESSE:-}"   # nur noetig, wenn Home Assistant die Box unter einer anderen Adresse erreicht
-      NEXUS_LOG: ${NEXUS_LOG:-INFO}
-      NEXUS_API_KEY: ${NEXUS_API_KEY:?bitte zuerst ./einrichten.sh ausfuehren}
-    volumes: ["./kern/regeln.yaml:/app/regeln.yaml:ro", "kern-daten:/daten", "./models:/models:ro", "./daten/steuerung:/steuerung"]
     security_opt: ["label=disable"]
+    environment: &werte
+      NEXUS_PROJEKT: ${NEXUS_PROJEKT:-nexusbox}
+      NEXUS_API_KEY: ${NEXUS_API_KEY:-sk-1}      # sk-1 kennt jeder. Eigener Schlüssel: hier eintragen und MDNS auf 0
+      MDNS: "${MDNS:-1}"
+      BOX_ADRESSE: "${BOX_ADRESSE:-}"            # nur nötig, wenn Home Assistant die Box unter einer anderen Adresse erreicht
+      PIPER_STIMME: ${PIPER_STIMME:-de_DE-thorsten-high}
+      KERN_PORT: "${KERN_PORT:-8090}"
+      WHISPER_PORT: "${WHISPER_PORT:-10300}"
+      PIPER_PORT: "${PIPER_PORT:-10200}"
+      LLM_PORT: "${LLM_PORT:-18080}"
+      WHISPER_INTERN: "${WHISPER_INTERN:-10301}"
+      SUCHE_PORT: "${SUCHE_PORT:-18888}"
+    volumes: ["kern-daten:/daten", "modelle:/models", "steuerung:/steuerung"]
 
-  # Spracherkennung auf der Grafikkarte. Der Filter (vad) laesst nur echte Sprache durch, sonst erfindet Whisper bei Stille Text.
-  whisper:
-    image: ${WHISPER_IMAGE:-ghcr.io/ggml-org/whisper.cpp:main-vulkan}
+  # Startet die übrigen Teile passend zur gewählten Grafikkarte. Er darf Docker steuern und hat deshalb keinen
+  # Netzwerkzugang; er nimmt nur feste Wörter an (amd, nvidia, prozessor, Neustart, Update).
+  helfer:
+    image: ${HELFER_IMAGE:-ghcr.io/trunks1982/nexus-box-helfer:latest}
     restart: unless-stopped
-    network_mode: host
-    devices: ["/dev/dri:/dev/dri"]
+    network_mode: none
     security_opt: ["label=disable"]
-    volumes: ["./models:/models:ro"]
-    entrypoint: ["/usr/local/bin/whisper-server"]
-    command: >
-      -m /models/${WHISPER_DATEI:-ggml-large-v3-turbo-q8_0.bin}
-      --vad -vm /models/ggml-silero-v6.2.0.bin -vp 200 -l de -nt -sns
-      --host 127.0.0.1 --port ${WHISPER_INTERN:-10301}
-
-  piper:
-    image: docker.io/rhasspy/wyoming-piper:latest
-    restart: unless-stopped
-    network_mode: host
-    command: --voice ${PIPER_STIMME:-de_DE-thorsten-high} --uri tcp://0.0.0.0:${PIPER_PORT:-10200} --data-dir /data
-    volumes: ["./daten/piper:/data"]
-    security_opt: ["label=disable"]
-
-  # Internetsuche (SearXNG). Sucht nur, wenn sie auf der Einstellungsseite eingeschaltet ist.
-  suche:
-    image: docker.io/searxng/searxng:latest
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      GRANIAN_HOST: 127.0.0.1
-      GRANIAN_PORT: "${SUCHE_PORT:-18888}"
-      SEARXNG_SECRET: nur-auf-diesem-rechner-erreichbar
-    volumes: ["./suche/settings.yml:/etc/searxng/settings.yml:ro"]
-    security_opt: ["label=disable"]
+    environment: *werte
+    volumes: ["${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock", "steuerung:/steuerung"]
 
 volumes:
-  kern-daten:   # letzte Geraeteliste, damit die erste Frage nach dem Start schnell ist
+  kern-daten:   # Einstellungen, Stimmprofile, Zugang zu Home Assistant
+  modelle:
+  steuerung:

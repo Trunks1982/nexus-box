@@ -31,7 +31,7 @@ class Problem(Exception):
 
 
 def eigene_adresse(text: str, erlaubt: str = '') -> str:
-    """Nur Adressen, die wirklich zu diesem Rechner gehoeren (oder in .env als BOX_ADRESSE stehen)."""
+    """Nur Adressen, die wirklich zu diesem Rechner gehoeren (oder als BOX_ADRESSE in compose.yaml stehen)."""
     host = (text or '').strip().strip('[]')
     if not host or any(z in host for z in ' /@?#') or host == 'localhost':
         raise Problem('Bitte die Adresse dieses Rechners eingeben, zum Beispiel 192.168.1.50.')
@@ -51,7 +51,7 @@ def eigene_adresse(text: str, erlaubt: str = '') -> str:
                     return host
         except OSError:
             pass
-    raise Problem('Diese Adresse gehört nicht zu diesem Rechner. Ist sie trotzdem richtig, trag sie in .env als BOX_ADRESSE ein.')
+    raise Problem('Diese Adresse gehört nicht zu diesem Rechner. Ist sie trotzdem richtig, trag sie in compose.yaml als BOX_ADRESSE ein.')
 
 
 async def dienstname(port: int, art: str) -> str | None:

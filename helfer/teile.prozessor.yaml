@@ -1,0 +1,11 @@
+# Ohne Grafikkarte. Langsamer, dafür läuft es überall.
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: --models-dir /models --models-max 1 --jinja -ngl 0 -c 8192 -np 1 --reasoning-budget 0 --host 127.0.0.1 --port ${LLM_PORT}
+  whisper:
+    image: docker.io/rhasspy/wyoming-whisper:latest
+    command: --model medium-int8 --language de --beam-size 1 --uri tcp://127.0.0.1:${WHISPER_INTERN} --data-dir /data
+    volumes: ["whisper:/data"]
+volumes:
+  whisper:

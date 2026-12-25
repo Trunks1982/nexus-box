@@ -3,14 +3,33 @@
 Lokaler, deutscher Sprachassistent für Home Assistant. Spracherkennung, Sprachmodell und Stimme laufen auf dem eigenen Rechner. Nach dem ersten Herunterladen braucht er kein Internet, außer die Internetsuche ist eingeschaltet.
 
 ## Voraussetzungen
-- Linux-Rechner mit Docker (mit Compose) oder `podman-compose`
-- Grafikkarte mit 8 GB Speicher. Mit weniger Speicher kann die Spracherkennung auf dem Prozessor laufen (siehe `compose.prozessor.yaml`). Getestet mit AMD (Vulkan). Die Karte wird bei jedem Start selbst erkannt.
-- NVIDIA: Fehlt der Treiber, bietet `./einrichten.sh` den neuesten stabilen samt *NVIDIA Container Toolkit* an (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch; einzeln mit `./treiber.sh`). Danach hält ihn das normale System-Update aktuell. Diese Variante ist **noch nicht auf einer echten NVIDIA-Karte getestet**.
+- Linux-Rechner mit [Docker](https://docs.docker.com/engine/install/) (mit Compose)
+- Grafikkarte mit 8 GB Speicher empfohlen. Getestet mit AMD. NVIDIA ist vorbereitet, aber **noch nicht auf einer echten Karte getestet**.
+- Es geht auch ohne Grafikkarte, siehe unten
+- etwa 10 GB Platz auf der Festplatte, mit NVIDIA mehr
 - Home Assistant mit Geräten, die für Assist freigegeben sind
 
 ## Einrichten
-1. `./einrichten.sh` starten. Später genügt `./start.sh`, zum Beispiel nach Änderungen an `.env`. Wer lieber direkt `docker compose up -d` benutzt: Das geht nach der ersten Einrichtung auch, nur wird die Grafikkarte dann nicht neu erkannt. Mit Podman zusätzlich `--autostart`, damit die Box nach der Anmeldung von selbst startet.
-2. `http://<IP>:8090/` im Browser öffnen. Beim ersten Mal führt ein **Einrichtungs-Assistent** durch alles Weitere: Er prüft die Box, verbindet sie mit Home Assistant, trägt sie dort auf Knopfdruck ein und zeigt, welche Geräte freigegeben sind. Nur die Nexus-Integration installiert man selbst über HACS. Später steht er unter *System*.
+1. Die Datei [`compose.yaml`](compose.yaml) in einen leeren Ordner legen und dort starten:
+   ```
+   docker compose up -d
+   ```
+2. `http://<IP des Rechners>:8090` im Browser öffnen und die **Grafikkarte auswählen**. Die Box lädt dann selbst, was sie braucht, und zeigt den Fortschritt.
+3. Danach führt der **Einrichtungs-Assistent** durch den Rest: Er prüft die Box, verbindet sie mit Home Assistant, trägt sie dort auf Knopfdruck ein und zeigt, welche Geräte freigegeben sind. Nur die Nexus-Integration installiert man selbst über HACS.
+
+Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau einer anderen Karte.
+
+### NVIDIA
+Braucht den Treiber ab Version 580 und das *NVIDIA Container Toolkit*. `treiber.sh` aus diesem Projekt installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
+
+### Ohne Grafikkarte
+Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist 4 bis 5 Sekunden, und 63 von 74 Testsätzen wurden richtig ausgeführt. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
+
+### Podman
+Zuerst `systemctl --user enable --now podman.socket`, dann neben die `compose.yaml` eine Datei `.env` legen mit `DOCKER_SOCK=/run/user/1000/podman/podman.sock` (1000 ist die eigene Benutzernummer, siehe `id -u`). Starten mit `podman-compose up -d`. Damit die Box nach dem Einschalten von selbst startet: `systemctl --user enable podman-restart.service` und `loginctl enable-linger`.
+
+### Warum darf ein Teil der Box Docker steuern?
+Der Container `helfer` startet die übrigen Teile passend zur gewählten Karte und macht Neustart und Updates. Dafür braucht er Zugriff auf Docker, und das bedeutet praktisch **volle Rechte auf dem Rechner**. Deshalb hat er selbst keinen Netzwerkzugang und nimmt von der Webseite nur feste Wörter an (`amd`, `nvidia`, `prozessor`, Neustart, Update). Die Webseite selbst kann Docker nicht steuern.
 
 Wer lieber alles von Hand macht:
 
@@ -27,7 +46,7 @@ Wer lieber alles von Hand macht:
 - **Stimmen:** anlernen, löschen, Strenge der Erkennung
 - **Antworten:** Länge, schnelle Bestätigung, Grundanweisung, eigene Anweisung, Gedächtnis im Gespräch
 - **Fähigkeiten:** Timer, Musik, Kalender, Skripte usw. ausschalten. Freigaben selbst werden nur in Home Assistant vergeben.
-- **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Ordner `models/` liegt (nach dem Hinzufügen die Box neu starten).
+- **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Volume `nexusbox_modelle` liegt (zum Beispiel `docker compose cp modell.gguf kern:/models/`, danach die Box neu starten).
 - **Technik:** Welche Modelle und Programme laufen (Name, Größe, Version), was gespeichert ist und was den Rechner verlässt
 - **Updates:** nach neuen Versionen der Programme suchen und sie installieren (siehe unten)
 - **System:** Live-Verbindung zu Home Assistant, Box neu starten, Schlüssel, Mitschreiben zur Fehlersuche, Zurücksetzen
@@ -44,8 +63,8 @@ Auf der Einstellungsseite unter *Stimmen* einen Namen eingeben, *Anlernen* klick
 
 ## Anpassen
 - Einstellungsseite: alles für den Alltag
-- `.env`: Modell, Stimme, Ports
-- `kern/regeln.yaml`: Verhalten, Beschreibungen für eigene Skripte
+- `compose.yaml`: Schlüssel, Stimme, Ports
+- `kern/regeln.yaml`: Verhalten, Beschreibungen für eigene Skripte. Nach Änderungen selbst bauen, siehe `compose.bauen.yaml`.
 - Grundanweisung (Name, Tonfall, Regeln): Einstellungsseite unter *Antworten*. Der Anweisungstext in der Nexus-Integration wird dann nicht beachtet, außer *Grundanweisung der Box benutzen* ist ausgeschaltet.
 
 Geräte, Räume und Personen kommen automatisch aus Home Assistant und müssen nirgends eingetragen werden.
@@ -74,11 +93,11 @@ Ab Werk aus, einschalten auf der Einstellungsseite unter *Fähigkeiten*. Die Box
 - Suchwörter gehen an Suchmaschinen (zum Beispiel DuckDuckGo, Google, Brave; welche gerade wirklich benutzt werden, steht auf der Seite *Technik*), gefundene Seiten sehen die Internetadresse des Anschlusses. Namen von Personen aus Home Assistant und des erkannten Sprechers werden vorher entfernt.
 - Die Antwort entsteht getrennt von der Haussteuerung: Text von Internetseiten kann nichts schalten. Adressen im Heimnetz ruft die Box nicht auf.
 - „Spiel das neueste Album von …“: Das Erscheinungsdatum kommt aus Apples öffentlicher Musiksuche (ohne Anmeldung, gesendet wird nur der Interpret). Anderes Land: `NEXUS_LAND`, Vorgabe `DE`.
-- Antworten können trotzdem falsch sein. Welche Suchmaschinen gefragt werden, steht in `suche/settings.yml`.
+- Antworten können trotzdem falsch sein. Welche Suchmaschinen gefragt werden, steht in `helfer/teile.yaml`.
 
 ## Updates
-Von selbst wird nichts installiert. Auf der Einstellungsseite unter *Updates* nachsehen und auf *Aktualisieren* klicken, oder `./update.sh` starten.
-- Aktualisiert werden llama.cpp, whisper.cpp, Piper und SearXNG. Sprachmodelle und die Box selbst (Ordner `kern`) nicht.
+Von selbst wird nichts installiert. Auf der Einstellungsseite unter *Updates* nachsehen und auf *Aktualisieren* klicken.
+- Aktualisiert werden llama.cpp, whisper.cpp, Piper und SearXNG. Sprachmodelle nicht. Die Box selbst: `docker compose pull && docker compose up -d`.
 - Vorher und nachher macht die Box einen Selbsttest: Das Modell muss einen Beispielsatz verstehen, und die Box spricht einen Satz und hört sich selbst zu, ohne Lautsprecher. Geht danach etwas nicht mehr, das vorher ging, kommen die alten Versionen zurück.
 - Die Seite zeigt zu jedem Programm die installierte Version, die vor dem letzten Update und die neue. whisper.cpp nummeriert seine Pakete nicht: Bei einer neuen Fassung steht dort die Kennung des Programmstands (wie `c331e9c`), die Nummer kommt nach dem Update dazu.
 - Die vorigen Pakete bleiben als `localhost/nexusbox-vorher/…` gespeichert und brauchen Platz, bis das übernächste Update sie ersetzt.
@@ -87,12 +106,12 @@ Von selbst wird nichts installiert. Auf der Einstellungsseite unter *Updates* na
 
 ## Was der Einrichtungs-Assistent in Home Assistant anlegt
 Erst nach dem Klick auf *Eintragen*, und nur, was noch fehlt: zweimal *Wyoming*, einmal *Nexus* und den Sprachassistenten *Nexus-Box*. Auf Wunsch wird er der Standard-Assistent. Alles lässt sich dort wieder löschen.
-- Als Adresse nimmt die Box nur ihre eigene an, damit niemand im Netzwerk Gesprochenes umleiten kann. Erreicht Home Assistant die Box unter einer anderen Adresse, gehört die als `BOX_ADRESSE` in `.env`.
+- Als Adresse nimmt die Box nur ihre eigene an, damit niemand im Netzwerk Gesprochenes umleiten kann. Erreicht Home Assistant die Box unter einer anderen Adresse, gehört die als `BOX_ADRESSE` in `compose.yaml`.
 
 ## Datenschutz und Sicherheit
 - *Aus Verbesserungen lernen* ist ab Werk aus. Eingeschaltet speichert die Box falsch verstandene Sätze und was gemeint war nur auf diesem Rechner (`gelernt.json` im Volume `kern-daten`).
-- Gesprochenes steht nur im Protokoll, wenn *Gesprochenes mitschreiben* eingeschaltet ist (oder `NEXUS_LOG=DEBUG`).
-- Der Standard-Schlüssel `sk-1` ist allgemein bekannt und schützt nicht. Wer im Netzwerk ist, kann das Sprachmodell mitbenutzen und die Einstellungen der Box ändern, aber darüber nichts direkt im Haus schalten. Eigener Schlüssel: `./einrichten.sh --eigener-schluessel`, danach die Box von Hand hinzufügen.
+- Gesprochenes steht nur im Protokoll, wenn *Gesprochenes mitschreiben* eingeschaltet ist (oder mit `NEXUS_LOG=DEBUG` beim Kern).
+- Der Standard-Schlüssel `sk-1` ist allgemein bekannt und schützt nicht. Wer im Netzwerk ist, kann das Sprachmodell mitbenutzen und die Einstellungen der Box ändern, aber darüber nichts direkt im Haus schalten. Eigener Schlüssel: in `compose.yaml` als `NEXUS_API_KEY` eintragen und `MDNS` auf 0 stellen, danach die Box von Hand hinzufügen.
 - Der Kern merkt sich lokal die letzte Geräteliste, damit er sie beim Start einlesen kann. Gespräche speichert er nicht.
 - Spracherkennung und Stimme (Wyoming) kennen keinen, deshalb die Ports nicht ins Internet freigeben.
 
@@ -102,3 +121,8 @@ Erst nach dem Klick auf *Eintragen*, und nur, was noch fehlt: zweimal *Wyoming*,
 ## Grenzen
 - Wissensfragen kann ein kleines Modell nicht zuverlässig beantworten, mit Internetsuche etwas besser.
 - Verhörte Wörter („Nicht an“ statt „Licht an“) werden nicht immer richtig gedeutet.
+
+## Lizenz
+[MIT](LICENSE). Die Programme und Modelle, die die Box herunterlädt, haben eigene Lizenzen; das Sprachmodell zeigt seine auf der Seite *Technik*.
+
+Dies ist ein unabhängiges Projekt und gehört nicht zu FutureProofHomes oder Home Assistant. Es benutzt die Nexus-Integration von FutureProofHomes, um mit Home Assistant zu sprechen.

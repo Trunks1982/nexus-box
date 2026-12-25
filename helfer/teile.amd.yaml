@@ -1,0 +1,12 @@
+# AMD und Intel (Vulkan). Der Filter (vad) lässt nur echte Sprache durch, sonst erfindet Whisper bei Stille Text.
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan
+    devices: ["/dev/dri:/dev/dri"]
+    command: --models-dir /models --models-max 1 --jinja -ngl 99 -c 8192 -np 1 --reasoning-budget 0 --host 127.0.0.1 --port ${LLM_PORT}
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main-vulkan
+    devices: ["/dev/dri:/dev/dri"]
+    volumes: ["modelle:/models:ro"]
+    entrypoint: ["/usr/local/bin/whisper-server"]
+    command: -m /models/ggml-large-v3-turbo-q8_0.bin --vad -vm /models/ggml-silero-v6.2.0.bin -vp 200 -l de -nt -sns --host 127.0.0.1 --port ${WHISPER_INTERN}

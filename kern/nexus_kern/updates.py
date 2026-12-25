@@ -1,4 +1,4 @@
-"""Updates der mitgelieferten Programme: nachsehen, ob es neue gibt, und den Dienst auf dem Rechner anstossen (update.sh).
+"""Updates der mitgelieferten Programme: nachsehen, ob es neue gibt, und den Dienst auf dem Rechner anstossen (helfer/).
 
 Der Kern selbst darf nichts installieren. Er legt nur eine Datei ab, auf die der Dienst wartet; ihr Inhalt wird nie ausgefuehrt.
 Beim Nachsehen gehen nur die Namen der Programmpakete an deren Anbieter (GitHub und Docker Hub).

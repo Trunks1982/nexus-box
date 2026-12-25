@@ -29,6 +29,7 @@ from . import technik
 from .logik import Kern, Regeln, _text
 from .einrichtung import Einrichtung, Problem
 from .einstellungen import PROMPT, LAENGEN, Einstellungen
+from .hardware import Fehler, Hardware
 from .lernen import Lernen
 from .modelle import Modelle, karte_lesen
 from .neuheiten import Neuheiten
@@ -47,7 +48,7 @@ PORT = int(os.environ.get('NEXUS_PORT', '8090'))
 MDNS = os.environ.get('NEXUS_MDNS', '1') == '1'
 API_KEY = os.environ.get('NEXUS_API_KEY', '')
 if not API_KEY and os.environ.get('NEXUS_OHNE_SCHLUESSEL') != '1':
-    raise SystemExit('NEXUS_API_KEY fehlt. Bitte ./einrichten.sh ausfuehren.')
+    raise SystemExit('NEXUS_API_KEY fehlt, siehe compose.yaml.')
 
 kern = Kern(Regeln.laden(REGELN), LLM_URL)
 if os.environ.get('NEXUS_DATEN'):
@@ -120,7 +121,12 @@ async def lebenszyklus(_app):
             LOG.info('mDNS: Nexus-Box auf %s:%s angemeldet', ip, PORT)
         except Exception as e:  # noqa: BLE001
             LOG.warning('mDNS nicht moeglich: %s', e)
+    if hardware:
+        hardware.starten()
+
     async def vorbereiten():
+        if hardware and not hardware.karte:
+            return  # erst nach der Wahl gibt es ein Modell
         await kern.modelle.bereitstellen()
         if kern.merkdatei:
             await kern.aufwaermen()
@@ -149,7 +155,7 @@ app = FastAPI(title='Nexus-Kern', lifespan=lebenszyklus)
 async def schluessel(request: Request, call_next):
     if API_KEY and request.url.path not in ('/v1/health', '/health', '/', '/favicon.ico'):
         if not hmac.compare_digest(request.headers.get('authorization', '').encode(), f'Bearer {API_KEY}'.encode()):
-            LOG.warning('Anfrage mit falschem Schluessel abgelehnt (NEXUS_API_KEY aus .env in Home Assistant eintragen)')
+            LOG.warning('Anfrage mit falschem Schluessel abgelehnt (in Home Assistant denselben eintragen wie in compose.yaml: NEXUS_API_KEY)')
             return JSONResponse({'error': {'message': 'falscher API-Schluessel'}}, status_code=401)
     return await call_next(request)
 
@@ -299,7 +305,7 @@ updates = Updates(STEUERUNG, merkdatei=Path(os.environ['NEXUS_DATEN']) / 'versio
 
 
 async def _neu_starten(warten: float = 25) -> None:
-    try:  # ein Dienst auf dem Rechner wartet auf diese Datei und startet alle Teile neu (siehe einrichten.sh)
+    try:  # ein Dienst auf dem Rechner wartet auf diese Datei und startet alle Teile neu (helfer/)
         if not (STEUERUNG / 'bereit').exists():
             raise OSError('ohne Dienst eingerichtet')
         (STEUERUNG / 'neustart').write_text(str(time.time()))
@@ -326,6 +332,32 @@ async def neustart():
     LOG.info('Neustart ueber die Webseite')
     _neustart = asyncio.create_task(_neu_starten())
     return {'neustart': True, 'start': START}
+
+
+# ---------------- Womit rechnet die Box? ----------------
+def _kern_neu() -> None:
+    kern.modelle.vergessen()  # zur neuen Karte gehoert ihr eigenes Startmodell
+    asyncio.get_running_loop().call_later(2, os._exit, 0)  # Docker startet den Kern wieder, dann passend zur Karte
+
+
+hardware = Hardware(Path(os.environ.get('NEXUS_DATEN', '/daten')) / 'hardware.json', STEUERUNG, kern.modelle.ordner,
+                    _kern_neu) if os.environ.get('NEXUS_HELFER') == '1' else None
+
+
+@app.get('/hardware')
+async def hardware_lesen():
+    return {**hardware.stand(), 'start': START} if hardware else {'noetig': False, 'laeuft': False}
+
+
+@app.post('/hardware')
+async def hardware_waehlen(request: Request):
+    try:
+        if not hardware or updates.laeuft() or (_neustart and not _neustart.done()):
+            raise Fehler('Das geht gerade nicht.')
+        hardware.waehlen((await request.json()).get('karte'))
+    except (Fehler, ValueError, AttributeError) as e:
+        return JSONResponse({'error': {'message': str(e) if isinstance(e, Fehler) else 'Ungültige Angaben.'}}, status_code=409)
+    return {**hardware.stand(), 'start': START}
 
 
 # ---------------- Einrichtungs-Assistent ----------------
@@ -390,7 +422,7 @@ async def updates_lesen():
 @app.post('/updates/suchen')
 async def updates_suchen():
     if not updates.pakete():
-        return JSONResponse({'error': {'message': 'Der installierte Stand ist nicht bekannt. Bitte ./einrichten.sh noch einmal ausführen.'}}, status_code=409)
+        return JSONResponse({'error': {'message': 'Der installierte Stand ist nicht bekannt. Läuft der Helfer der Box?'}}, status_code=409)
     await updates.suchen()
     return updates.stand()
 
@@ -400,7 +432,7 @@ async def updates_installieren():
     if updates.laeuft() or (_neustart and not _neustart.done()):
         return JSONResponse({'error': {'message': 'Es läuft schon ein Update oder ein Neustart.'}}, status_code=409)
     if not updates.bereit():
-        return JSONResponse({'error': {'message': 'Der Update-Dienst fehlt. Bitte ./einrichten.sh noch einmal ausführen.'}}, status_code=409)
+        return JSONResponse({'error': {'message': 'Der Update-Dienst fehlt. Läuft der Helfer der Box?'}}, status_code=409)
     try:
         updates.anstossen()
     except OSError as e:
