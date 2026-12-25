@@ -51,9 +51,9 @@ Der Container `helfer` startet die übrigen Teile passend zur gewählten Karte u
 
 Wer lieber alles von Hand macht:
 
-2. In Home Assistant über HACS die Integration *Nexus* von FutureProofHomes installieren (`https://github.com/FutureProofHomes/nexus-hacs-integration`). Die Box erscheint dann unter *Geräte & Dienste* als gefunden, ein Klick auf *Hinzufügen* genügt. Von Hand: Adresse `http://<IP>:8090/v1`, Schlüssel `sk-1`.
+2. In Home Assistant über HACS die Integration *Nexus* von FutureProofHomes installieren (`https://github.com/FutureProofHomes/nexus-hacs-integration`). Die Box erscheint dann nach einem Neustart von Home Assistant unter *Geräte & Dienste* als entdeckt, ein Klick auf *Hinzufügen* genügt. Von Hand: Adresse `http://<IP>:8090/v1`, Schlüssel `sk-1`.
 3. In den Einstellungen der Integration bei der Steuerung **nur** *Device control* (Assist) auswählen. Andere Punkte bringen Werkzeuge mit, die sich möglicherweise nicht an die Freigaben halten.
-4. Zweimal die Integration **Wyoming** hinzufügen: Port 10300 (Spracherkennung) und Port 10200 (Stimme).
+4. Spracherkennung und Stimme erscheinen dort ebenfalls als entdeckt (*Wyoming*), beide hinzufügen. Von Hand: zweimal die Integration **Wyoming**, Port 10300 (Spracherkennung) und Port 10200 (Stimme). Von selbst findet Home Assistant die Box nur im selben Netzwerk.
 5. Unter *Sprachassistenten* einen neuen Assistenten mit diesen drei Teilen anlegen.
 6. Empfohlen: die **Live-Verbindung** einrichten (siehe unten), dann werden Fragen nach Zuständen schneller beantwortet.
 

@@ -77,6 +77,7 @@ class Einrichtung:
         self.erlaubt = os.environ.get('NEXUS_BOX_ADRESSE', '')
         self.ergebnis: dict[str, dict] = {}
         self._aufgabe: asyncio.Task | None = None
+        self.melder = None  # siehe melden.py
 
     # ---------- Soll der Assistent von selbst aufgehen? ----------
     def noetig(self) -> bool:
@@ -239,8 +240,8 @@ class Einrichtung:
     async def _anlegen(self, host: str, standard: bool) -> None:
         netz = f'[{host}]' if ':' in host else host
         schritte = {
-            'hoeren': lambda: self._eintrag('wyoming', {'host': host, 'port': self.ports['stt']}),
-            'sprechen': lambda: self._eintrag('wyoming', {'host': host, 'port': self.ports['tts']}),
+            'hoeren': lambda: self._wyoming(host, self.ports['stt']),
+            'sprechen': lambda: self._wyoming(host, self.ports['tts']),
             'nexus': lambda: self._nexus(host, f"http://{netz}:{self.ports['kern']}/v1"),
             'assistent': self._assistent}
         teil = ''
@@ -267,6 +268,13 @@ class Einrichtung:
         except Exception as e:  # noqa: BLE001
             LOG.warning('Einrichtung: %s fehlgeschlagen: %r', teil, e)
             self.ergebnis[teil] = {'stand': 'fehler', 'text': 'Home Assistant hat nicht wie erwartet geantwortet. Bitte noch einmal versuchen.'}
+
+    async def _wyoming(self, host: str, port: int) -> None:
+        """Steht der Dienst dort schon als "Entdeckt", dann diesen Fund bestaetigen, sonst bliebe er doppelt stehen."""
+        name = self.melder.namen.get(port) if self.melder else None
+        fund = next((f['flow_id'] for f in await self._frage('config_entries/flow/progress') if name and f.get('handler') == 'wyoming'
+                     and f.get('step_id') == 'zeroconf_confirm' and str((f.get('context') or {}).get('unique_id') or '').startswith(name + '_')), None)
+        await self._eintrag('wyoming', {'host': host, 'port': port}, fund)
 
     async def _nexus(self, host: str, url: str) -> None:
         await self._eintrag(NEXUS, {'base_url': url, 'api_key': self.schluessel}, await self._gefunden(host))

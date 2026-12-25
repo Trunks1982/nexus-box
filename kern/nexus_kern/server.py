@@ -27,10 +27,11 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 
 from . import technik, umzug
 from .logik import Kern, Regeln, _text
-from .einrichtung import Einrichtung, Problem
+from .einrichtung import Einrichtung, Problem, dienstname
 from .einstellungen import PROMPT, LAENGEN, Einstellungen
 from .hardware import Fehler, Hardware
 from .lernen import Lernen
+from .melden import Melder
 from .modelle import Modelle, karte_lesen
 from .neuheiten import Neuheiten
 from .suche import Suche
@@ -55,6 +56,7 @@ if os.environ.get('NEXUS_DATEN'):
     kern.merkdatei = Path(os.environ['NEXUS_DATEN']) / 'geraeteliste.json'
 
 START = time.time()
+melder: Melder | None = None
 stimmen = None
 STT_PORT = int(os.environ.get('NEXUS_STT_PORT', '0'))
 STT_ZIEL = os.environ.get('NEXUS_STT_ZIEL', '127.0.0.1:10301')
@@ -106,21 +108,11 @@ def _eigene_ip() -> str:
 
 @asynccontextmanager
 async def lebenszyklus(_app):
-    zc = info = None
+    global melder
     if MDNS:
-        try:
-            from zeroconf import ServiceInfo
-            from zeroconf.asyncio import AsyncZeroconf
-            ip = _eigene_ip()
-            info = ServiceInfo('_nexus._tcp.local.', 'Nexus-Box._nexus._tcp.local.',
-                               addresses=[socket.inet_aton(ip)], port=PORT,
-                               properties={'scheme': 'http', 'path': '/v1', 'version': '0.1'},
-                               server=f'nexus-box-{socket.gethostname()}.local.')
-            zc = AsyncZeroconf()
-            await zc.async_register_service(info)
-            LOG.info('mDNS: Nexus-Box auf %s:%s angemeldet', ip, PORT)
-        except Exception as e:  # noqa: BLE001
-            LOG.warning('mDNS nicht moeglich: %s', e)
+        dienste = {'Hören': (STT_PORT, 'asr'), 'Stimme': (TTS_PORT, 'tts')} if not hardware or hardware.karte else {}
+        melder = einrichtung.melder = Melder(_eigene_ip(), PORT, {t: d for t, d in dienste.items() if d[0]}, dienstname)
+        await melder.starten()
     if hardware:
         hardware.starten()
 
@@ -143,9 +135,8 @@ async def lebenszyklus(_app):
     warm.cancel()
     nachsehen.cancel()
     kern.zuhause.stoppen()
-    if zc:
-        await zc.async_unregister_service(info)
-        await zc.async_close()
+    if melder:
+        await melder.stoppen()
 
 
 app = FastAPI(title='Nexus-Kern', lifespan=lebenszyklus)

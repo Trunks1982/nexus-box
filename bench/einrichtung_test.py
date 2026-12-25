@@ -130,6 +130,13 @@ async def main():
                   {'handler': m.NEXUS, 'step_id': 'discovery_confirm', 'flow_id': 'fund', 'context': {'title_placeholders': {'host': 'box'}}}]
     await los(e)
     ok('eigenen Fund bestaetigt', ('POST/fund', {}) in h.rufe and not any(r[0] == 'POST/fremd' for r in h.rufe))
+    h, e2 = neu()
+    e2.melder = type('M', (), {'namen': {1: 'Box a Hören._wyoming._tcp.local.', 2: 'Box a Stimme._wyoming._tcp.local.'}})()
+    h.ablaeufe = [{'handler': 'wyoming', 'step_id': 'zeroconf_confirm', 'flow_id': 'andere-box', 'context': {'unique_id': 'Box b Hören._wyoming._tcp.local._nexus-whisper'}},
+                  {'handler': 'wyoming', 'step_id': 'zeroconf_confirm', 'flow_id': 'ohr', 'context': {'unique_id': 'Box a Hören._wyoming._tcp.local._nexus-whisper'}}]
+    await e2._wyoming('box', 1); await e2._wyoming('box', 2)
+    ok('Wyoming: eigenen Fund bestaetigt, sonst neu', ('POST/ohr', {}) in h.rufe and not any(r[0] == 'POST/andere-box' for r in h.rufe) and ('POST/wyoming', {'host': 'box', 'port': 2}) in h.rufe)
+    server.kern.zuhause._frage = (h := Haus()).frage
     e.schluessel = 'eigener'
     ok('eigener Schluessel: Fund nicht nehmen', await e._gefunden('box') is None)
     g = await e.geraete()
