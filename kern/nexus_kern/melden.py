@@ -2,6 +2,7 @@
 
   _nexus._tcp    - die Box selbst, braucht dort die Nexus-Integration
   _wyoming._tcp  - Spracherkennung und Stimme, das kann Home Assistant ab Werk
+Laesst der Rechner kein zweites Programm fuer solche Meldungen zu (Port 5353 belegt, z. B. TrueNAS), schickt die Box sie selbst regelmaessig hinaus.
 Der Name enthaelt den Rechnernamen: Zwei Boxen mit gleichem Namen wuerden sich gegenseitig verdraengen.
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ import socket
 
 LOG = logging.getLogger('nexus_kern')
 NEXUS, WYOMING = '_nexus._tcp.local.', '_wyoming._tcp.local.'
+WIEDERHOLEN = 60  # Sekunden zwischen zwei selbst verschickten Meldungen; Adressen gelten 120 Sekunden
 PAUSE = 5  # Sekunden zwischen zwei Blicken, ob ein Teil schon laeuft
 
 
@@ -25,24 +27,55 @@ class Melder:
         """dienste: Titel -> (Port, 'asr' oder 'tts'); dienstname(port, art) -> Name, sobald der Dienst antwortet"""
         self.ip, self.port, self.dienste, self.dienstname, self._mehr = ip, port, dienste, dienstname, zc
         self.namen: dict[int, str] = {}  # Port -> gemeldeter Name
-        self._zc = self._warten = None
+        self._zc = self._warten = self._senden = None
+        self._post: socket.socket | None = None
         self._infos: list = []
 
     async def starten(self) -> None:
         try:
             from zeroconf.asyncio import AsyncZeroconf
-            self._zc = AsyncZeroconf(**self._mehr)
+            try:
+                self._zc = AsyncZeroconf(**self._mehr)
+            except Exception as e:  # noqa: BLE001
+                LOG.info('mDNS: ueblicher Weg geht hier nicht (%r), die Box meldet sich selbst', e)
+                self._post = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                self._post.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+                self._post.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(self.ip))
             await self._melden(NEXUS, f'Nexus-Box {rechner()}', self.port, {'scheme': 'http', 'path': '/v1', 'version': '0.1'})
         except Exception as e:  # noqa: BLE001 - ohne Meldung geht alles andere weiter
             LOG.warning('mDNS nicht moeglich: %r', e)
-        if self._zc and self.dienste:
+            return
+        if self._post:
+            self._senden = asyncio.create_task(self._wiederholen())
+        if self.dienste:
             self._warten = asyncio.create_task(self._dienste())
+
+    def _verschicken(self, info, ende: bool = False) -> None:
+        """Eine vollstaendige Meldung an alle im Netz; ende = abmelden."""
+        from zeroconf import DNSOutgoing, const
+        o, t = DNSOutgoing(const._FLAGS_QR_RESPONSE | const._FLAGS_AA), 0 if ende else None
+        for eintrag in (info.dns_pointer(t), info.dns_service(t), info.dns_text(t), *info.dns_addresses(t)):
+            o.add_answer_at_time(eintrag, 0)
+        for paket in o.packets():
+            self._post.sendto(paket, ('224.0.0.251', 5353))
+
+    async def _wiederholen(self) -> None:
+        while True:
+            await asyncio.sleep(WIEDERHOLEN)
+            for info in self._infos:
+                try:
+                    self._verschicken(info)
+                except OSError as e:  # Netz kurz weg
+                    LOG.debug('mDNS: nicht verschickt: %r', e)
 
     async def _melden(self, art: str, name: str, port: int, angaben: dict) -> None:
         from zeroconf import ServiceInfo
         info = ServiceInfo(art, f'{name}.{art}', addresses=[socket.inet_aton(self.ip)], port=port, properties=angaben,
                            server=f'nexus-box-{rechner()}.local.')
-        await (await self._zc.async_register_service(info, allow_name_change=True))
+        if self._post:
+            self._verschicken(info)
+        else:
+            await (await self._zc.async_register_service(info, allow_name_change=True))
         self._infos.append(info)
         self.namen[port] = info.name
         LOG.info('mDNS: %s auf %s:%s angemeldet', info.name.split('._')[0], self.ip, port)
@@ -63,8 +96,16 @@ class Melder:
                 await asyncio.sleep(PAUSE)
 
     async def stoppen(self) -> None:
-        if self._warten:
-            self._warten.cancel()
+        for a in (self._warten, self._senden):
+            if a:
+                a.cancel()
+        if self._post:
+            try:
+                for info in self._infos:
+                    self._verschicken(info, ende=True)
+            except OSError:
+                pass
+            self._post.close()
         if self._zc:
             try:
                 for info in self._infos:
