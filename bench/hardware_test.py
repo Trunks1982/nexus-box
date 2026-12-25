@@ -18,9 +18,11 @@ def ok(was, stimmt):
 INHALT = b'Modell' * 500_000
 def datei(n, inhalt=INHALT): return (n, 'https://x.test/' + n, len(inhalt), hashlib.sha256(inhalt).hexdigest(), n)
 m.GROSS, m.KLEIN, m.HOEREN = datei('gross'), datei('klein'), [datei('ohr')]
-rufe = []
-def netz(kaputt=False):
+rufe, jetzt, starts = [], [''], []
+def netz(kaputt=False, stumm=()):
     def antwort(q):
+        if q.url.path == '/inference':
+            return httpx.Response(500) if jetzt[0] in stumm else httpx.Response(200, json={'text': ''})
         ab = int(q.headers.get('range', 'bytes=0-')[6:-1]); rufe.append((q.url.path[1:], ab))
         return httpx.Response(206 if ab else 200, content=(b'Falsch' * 500_000 if kaputt else INHALT)[ab:])
     return httpx.AsyncClient(transport=httpx.MockTransport(antwort))
@@ -30,7 +32,8 @@ async def helfer(ort, zustand='fertig', schritt='start', toolkit=True):
     while True:
         p = ort / 'karte'
         if p.exists():
-            k, s = p.read_text().split(); p.unlink()
+            k, s = p.read_text().split(); p.unlink(); jetzt[0] = k
+            if s == 'start': starts.append(k)
             (ort / 'hardware.json').write_text(json.dumps({'zustand': ('geprueft' if toolkit else 'fehler') if s == 'pruefen' else 'geladen' if s == 'laden' else zustand, 'schritt': schritt if toolkit else 'toolkit', 'karte': k, 'zeit': int(time.time())}))
         await asyncio.sleep(.05)
 
@@ -43,10 +46,10 @@ def rechner(treiber='580.95.05'):
     return P
 
 
-async def fall(karte, vorher=None, kaputt=False, sys_=None, **h):
-    T = Path(tempfile.mkdtemp()); (T / 'm').mkdir(); (T / 's').mkdir(); (T / 's/bereit').touch(); rufe.clear()
+async def fall(karte, vorher=None, kaputt=False, sys_=None, gb=8, stumm=(), **h):
+    T = Path(tempfile.mkdtemp()); (T / 'm').mkdir(); (T / 's').mkdir(); (T / 's/bereit').touch(); rufe.clear(); starts.clear()
     for n, b in (vorher or {}).items(): (T / 'm' / n).write_bytes(b)
-    neu = []; x = m.Hardware(T / 'h.json', T / 's', T / 'm', lambda: neu.append(1), netz(kaputt), str(sys_ or rechner()))
+    neu = []; x = m.Hardware(T / 'h.json', T / 's', T / 'm', lambda: neu.append(1), netz(kaputt, stumm), str(sys_ or rechner()), 'http://ohr.test', lambda: gb and int(gb * 1e9))
     t = asyncio.create_task(helfer(T / 's', **h)); x.waehlen(karte); await asyncio.wait_for(x._aufgabe, 20); t.cancel()
     return x, T, neu
 
@@ -71,9 +74,18 @@ async def los():
     for was, wie, wort in (('Toolkit fehlt', {'toolkit': False}, 'Toolkit'), ('Treiber fehlt', {'sys_': rechner('')}, 'fehlt'), ('Treiber zu alt', {'sys_': rechner('550.10')}, 'zu alt: Version 550.10')):
         x, T, neu = await fall('nvidia', **wie)
         ok(was + ': vor dem Laden gemerkt, Befehl gezeigt', wort in x.fehler and x.stand()['befehl'] and not rufe and not neu)
-    x, T, neu = await fall('nvidia', sys_=rechner('570.172.08'))
-    e = {'KERN_PORT': '1', 'NEXUS_DATEN': str(T)}; (T / 'hardware.json').write_text((T / 'h.json').read_text()); nexus_kern.umgebung(e)
-    ok('Treiber 570: Hoeren auf dem Prozessor', neu and x.stand()['karte'] == 'nvidia' and [r[0] for r in rufe] == ['gross'] and e['NEXUS_STT_ART'] == 'wyoming' and '4B' in e['NEXUS_LLM_MODELL'])
+    def umgebung(T):
+        e = {'KERN_PORT': '1', 'NEXUS_DATEN': str(T)}; (T / 'hardware.json').write_text((T / 'h.json').read_text()); nexus_kern.umgebung(e)
+        return ('4B' if '4B' in e['NEXUS_LLM_MODELL'] else '2B') + ' ' + e['NEXUS_STT_ART']
+    alt = rechner('570.172.08')
+    for was, karte, wie, variante, soll in (
+            ('NVIDIA 580', 'nvidia', {}, ['nvidia'], '4B karte'), ('NVIDIA 570: trotzdem auf der Karte', 'nvidia', {'sys_': alt}, ['nvidia570'], '4B karte'),
+            ('neues Paket laeuft nicht: das aeltere', 'nvidia', {'stumm': ['nvidia']}, ['nvidia', 'nvidia570'], '4B karte'),
+            ('beide nicht: Prozessor', 'nvidia', {'stumm': ['nvidia', 'nvidia570']}, ['nvidia', 'nvidia570', 'nvidiacpu'], '4B wyoming'),
+            ('AMD, 4 GB', 'amd', {'gb': 4.3}, ['amdcpu'], '4B wyoming'), ('AMD, 2 GB', 'amd', {'gb': 2}, ['amdcpu'], '2B wyoming'),
+            ('NVIDIA, 6 GB', 'nvidia', {'gb': 6.4}, ['nvidia'], '4B karte'), ('Intel, Speicher unbekannt', 'amd', {'gb': None}, ['amd'], '4B karte')):
+        x, T, neu = await fall(karte, **wie)
+        ok(was, neu and starts == variante and umgebung(T) == soll and x.stand()['karte'] == karte and x.stand()['auf_karte'])
     m.platform.release = lambda: '6.12.33-production+truenas'
     x, T, neu = await fall('nvidia', sys_=rechner(''))
     ok('TrueNAS: Hinweis statt Befehl', 'Install NVIDIA' in x.fehler and not x.stand()['befehl'])

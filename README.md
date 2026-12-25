@@ -20,10 +20,18 @@ Lokaler, deutscher Sprachassistent für Home Assistant. Spracherkennung, Sprachm
 Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau einer anderen Karte.
 
 ### NVIDIA
-Braucht den Treiber ab Version 570 und das *NVIDIA Container Toolkit*. Bei Treibern vor 580 läuft die Spracherkennung auf dem Prozessor. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
+Braucht den Treiber ab Version 570 und das *NVIDIA Container Toolkit*. Bei Treibern vor 580 nimmt die Box von selbst eine ältere, passende Spracherkennung. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
 
 ### Ohne Grafikkarte
 Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist 4 bis 5 Sekunden, und 63 von 74 Testsätzen wurden richtig ausgeführt. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
+
+### Was die Box selbst entscheidet
+Sie liest Treiber und Speicher der Karte aus und probiert, ob die Spracherkennung dort wirklich rechnet. Danach nimmt sie die beste Aufteilung, die läuft:
+- ab etwa 6 GB Speicher: Sprachmodell (4B) und Spracherkennung auf der Karte
+- ab etwa 4 GB: Sprachmodell (4B) auf der Karte, Spracherkennung auf dem Prozessor
+- darunter: kleines Sprachmodell (2B) auf der Karte, Spracherkennung auf dem Prozessor
+
+Bei Intel-Grafik lässt sich der Speicher nicht auslesen, dort zählt nur die Probe.
 
 ### TrueNAS
 Unter *Apps*, *Discover Apps*, Menü (⋮), *Install via YAML* einen Namen wie `nexus-box` eingeben und den Inhalt der [`compose.yaml`](compose.yaml) einfügen. Für NVIDIA vorher unter *Apps*, *Configuration*, *Settings* den Treiber einschalten (*Install NVIDIA Drivers*). Noch nicht auf einem echten TrueNAS getestet.
@@ -124,6 +132,9 @@ Erst nach dem Klick auf *Eintragen*, und nur, was noch fehlt: zweimal *Wyoming*,
 ## Grenzen
 - Wissensfragen kann ein kleines Modell nicht zuverlässig beantworten, mit Internetsuche etwas besser.
 - Verhörte Wörter („Nicht an“ statt „Licht an“) werden nicht immer richtig gedeutet.
+
+## Unterstützen
+Wenn dir die Box gefällt: [Spenden über PayPal](https://www.paypal.com/donate/?hosted_button_id=H94LZRQW9PFQ4)
 
 ## Lizenz
 [MIT](LICENSE). Die Programme und Modelle, die die Box herunterlädt, haben eigene Lizenzen; das Sprachmodell zeigt seine auf der Seite *Technik*.

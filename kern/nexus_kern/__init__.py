@@ -8,15 +8,16 @@ def umgebung(e) -> None:
     if 'KERN_PORT' not in e:  # Tests und eigene Aufbauten setzen NEXUS_... selbst
         return
     try:
-        karte = json.loads((Path(e.get('NEXUS_DATEN', '/daten')) / 'hardware.json').read_text())['karte']
+        d = json.loads((Path(e.get('NEXUS_DATEN', '/daten')) / 'hardware.json').read_text())
+        karte, klein = d['karte'] or '', bool(d.get('klein'))
     except (OSError, ValueError, KeyError, TypeError):
-        karte = None
-    cpu, hoeren_cpu = karte == 'prozessor', karte in ('prozessor', 'nvidia570')
+        karte, klein = '', False
+    klein, hoeren_cpu = klein or karte == 'prozessor', karte == 'prozessor' or karte.endswith('cpu')
     for k, v in {
         'NEXUS_HELFER': '1',
         'NEXUS_PORT': e['KERN_PORT'],
         'NEXUS_LLM_URL': f"http://127.0.0.1:{e.get('LLM_PORT', '18080')}",
-        'NEXUS_LLM_MODELL': 'Qwen3.5-2B-Q4_K_M.gguf' if cpu else 'Qwen3.5-4B-Q4_K_M.gguf',
+        'NEXUS_LLM_MODELL': 'Qwen3.5-2B-Q4_K_M.gguf' if klein else 'Qwen3.5-4B-Q4_K_M.gguf',
         'NEXUS_MDNS': e.get('MDNS', '1'),
         'NEXUS_STT_PORT': e.get('WHISPER_PORT', '10300'),
         'NEXUS_STT_ZIEL': f"127.0.0.1:{e.get('WHISPER_INTERN', '10301')}",

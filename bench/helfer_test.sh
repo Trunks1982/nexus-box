@@ -7,7 +7,7 @@ cat > "$T/bin/docker" <<'D'
 echo "$*" >> "$T/rufe"; b() { echo "$T/tags/$(tr '/:' '__' <<<"$1")"; }
 case "$1" in
   compose) echo "VOLUME $MODELLE_VOLUME" >> "$T/rufe"; case "$*" in
-    *" pull") [ ! -f "$T/ladefehler" ];;
+    *" pull"*) [ ! -f "$T/ladefehler" ];;
     *" up -d"*) for f in "$T"/startfehler*; do [ ! -f "$f" ] || { grep -q "$(cat "$f")" <<<"$*" && { mv "$f" "$T/war"; exit 1; }; }; done
       while read -r s p _; do echo "$s $p $(cat "$(b "$p")")"; done < "$T/laeuft" > "$T/l2"; mv "$T/l2" "$T/laeuft";;
     esac;;
@@ -33,7 +33,7 @@ neu; echo 'amd laden' > "$T/s/karte"; lauf; ok 'nur laden' 'hw geladen pakete am
 neu; echo 'nvidia start' > "$T/s/karte"; lauf; ok 'starten' 'hw fertig start nvidia && [ "$(cat "$T/s/karte_aktiv")" = nvidia ] && grep -q "teile.nvidia.yaml up -d" "$T/rufe"'
 ok 'Liste fuer die Webseite' '[ "$(cut -d" " -f1-4 "$T/s/pakete" | tr "\n" ";")" = "llm a.io/llm:v 1700000000 v1;piper b.io/piper:v 1700000000 v1;" ]'; fertig
 neu; echo 'nvidia start' > "$T/s/karte"; echo nvidia > "$T/startfehler"; lauf amd; ok 'geht nicht: alte Karte zurueck' 'hw fehler start nvidia && grep "^compose" "$T/rufe" | tail -1 | grep -q "teile.amd.yaml up -d" && [ ! -e "$T/s/karte_aktiv" ]'; fertig
-neu; echo 'nvidia pruefen' > "$T/s/karte"; lauf; ok 'NVIDIA geprueft' 'hw geprueft "" nvidia && ! grep -q "^compose" "$T/rufe"'; fertig
+neu; echo 'nvidia pruefen' > "$T/s/karte"; lauf; ok 'NVIDIA geprueft' 'hw geprueft "" nvidia && grep -q "nvidia.yaml pull llm" "$T/rufe" && ! grep -q " up " "$T/rufe" && [ -e "$T/s/nvidia.csv" ]'; fertig
 neu; echo 'nvidia570 start' > "$T/s/karte"; lauf; ok 'fremder Projektname, alter Treiber' 'hw fertig start nvidia570 && grep -q "compose -p ix-nexus-teile .*teile.nvidia570.yaml up -d" "$T/rufe" && grep -q "^VOLUME ix-nexus_modelle" "$T/rufe"'; fertig
 for w in pruefen laden start; do neu; echo "nvidia $w" > "$T/s/karte"; touch "$T/ohne_toolkit"; lauf; ok "ohne Toolkit: $w" 'hw fehler toolkit nvidia && ! grep -q "^compose" "$T/rufe"'; fertig; done
 neu; echo 'amd start' > "$T/s/karte"; touch "$T/ladefehler"; lauf; ok 'Laden geht nicht' 'hw fehler pakete amd && ! grep -q " up " "$T/rufe"'; fertig

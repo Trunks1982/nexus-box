@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import os
@@ -11,9 +12,12 @@ import platform
 import re
 import shutil
 import time
+import wave
 from pathlib import Path
 
 import httpx
+
+from .modelle import karte as werte_der_karte
 
 LOG = logging.getLogger('nexus_kern')
 HF = 'https://huggingface.co/'
@@ -21,7 +25,9 @@ TREIBER, TREIBER_HOEREN = 570, 580  # fuer das Sprachmodell; fuer die Spracherke
 TRUENAS = ' Bei TrueNAS geht das unter „Apps“, „Configuration“, „Settings“, „Install NVIDIA Drivers“. Danach hier noch einmal prüfen.'
 BEFEHL = 'curl -fsSLO https://raw.githubusercontent.com/Trunks1982/nexus-box/main/treiber.sh && bash treiber.sh'
 KARTEN = ('amd', 'nvidia', 'prozessor')
-ALLE = KARTEN + ('nvidia570',)  # waehlt die Box selbst, wenn der Treiber aelter ist
+ALLE = KARTEN + ('nvidia570', 'nvidiacpu', 'amdcpu')  # diese Varianten waehlt die Box selbst
+GB = 1e9
+BEIDES, NUR_MODELL = 5.8 * GB, 3.9 * GB  # so viel Speicher braucht die Karte fuer Modell + Spracherkennung bzw. nur das Modell
 FRIST = 3600  # laenger braucht der Helfer fuer keinen Schritt
 HOEREN = [('ggml-large-v3-turbo-q8_0.bin', HF + 'ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin', 874188075,
            '317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1', 'Spracherkennung'),
@@ -36,6 +42,7 @@ TEXTE = {
     'pakete': 'Die Programme ließen sich nicht herunterladen. Ist das Internet da und genug Platz auf der Festplatte?',
     'amd': 'Mit dieser Karte ließ sich die Box nicht starten. Steckt wirklich eine AMD- oder Intel-Karte im Rechner?',
     'nvidia': 'Mit der NVIDIA-Karte ließ sich die Box nicht starten. Meist fehlt der Treiber oder das NVIDIA Container Toolkit (siehe README).',
+    'hoeren': 'Die Spracherkennung läuft auf dieser Karte nicht.',
     'toolkit': 'Der NVIDIA-Treiber ist da, aber Container kommen noch nicht an die Karte. Es fehlt das NVIDIA Container Toolkit, oder es ist nicht fertig eingerichtet.',
     'prozessor': 'Die Box ließ sich nicht starten. Mehr steht im Protokoll des Helfers.',
 }
@@ -58,6 +65,16 @@ def gefunden(pci: str = '/sys/bus/pci/devices') -> list[str]:
         except OSError:
             pass
     return sorted(out - {''})
+
+
+def plan(karte: str, speicher: int | None) -> tuple[list[str], bool]:
+    """-> (Varianten, die beste zuerst; kleines Modell?). Ob eine Variante wirklich laeuft, zeigt danach die Probe."""
+    if karte == 'prozessor':
+        return ['prozessor'], True
+    cpu = 'amdcpu' if karte == 'amd' else 'nvidiacpu'
+    if speicher and speicher < BEIDES:
+        return [cpu], speicher < NUR_MODELL
+    return ([karte, 'nvidia570', cpu] if karte == 'nvidia' else [karte, cpu]), False
 
 
 def truenas() -> bool:
@@ -83,7 +100,9 @@ def pruefen(karte: str, sys: str = '/sys') -> str:
 
 
 class Hardware:
-    def __init__(self, datei: Path, steuerung: Path, modelle: Path, neustart, http: httpx.AsyncClient | None = None, sys: str = '/sys'):
+    def __init__(self, datei: Path, steuerung: Path, modelle: Path, neustart, http: httpx.AsyncClient | None = None, sys: str = '/sys', hoeren: str = '', speicher=None):
+        self.hoeren, self.speicher = hoeren, speicher or (lambda: (werte_der_karte() or {}).get('gesamt'))
+        self.klein = False
         self.sys, self.hilfe = sys, False
         self.datei, self.steuerung, self.modelle, self.neustart = datei, steuerung, modelle, neustart
         self.http = http or httpx.AsyncClient(timeout=60, follow_redirects=True)
@@ -94,13 +113,14 @@ class Hardware:
         self._aufgabe: asyncio.Task | None = None
         try:
             d = json.loads(datei.read_text())
+            self.klein = d.get('klein') is True
             self.karte, self.wunsch = (d.get(k) if d.get(k) in ALLE else None for k in ('karte', 'wunsch'))
         except (OSError, ValueError, AttributeError):
             pass
 
     def _speichern(self) -> None:
         neu = self.datei.with_suffix('.neu')
-        neu.write_text(json.dumps({'karte': self.karte, 'wunsch': self.wunsch}))
+        neu.write_text(json.dumps({'karte': self.karte, 'wunsch': self.wunsch, 'klein': self.klein}))
         neu.replace(self.datei)
 
     @property
@@ -128,7 +148,7 @@ class Hardware:
     async def _einrichten(self) -> None:
         karte = self.wunsch
         try:
-            karte = pruefen('nvidia' if karte == 'nvidia570' else karte, self.sys)
+            karte = pruefen(karte, self.sys)
             if not (self.steuerung / 'bereit').exists():
                 for _ in range(20):  # beim allerersten Start ist der Helfer manchmal etwas spaeter fertig
                     await asyncio.sleep(1)
@@ -137,12 +157,14 @@ class Hardware:
                 else:
                     raise Fehler(TEXTE['docker'])
             if karte.startswith('nvidia'):
-                self.text = 'Prüfe die NVIDIA-Karte …'
+                self.text = 'Prüfe die NVIDIA-Karte und lade dafür ein Programm. Das kann einige Minuten dauern …'
                 ab = int(time.time())
                 self._signal(f'{karte} pruefen')
                 await self._warten(karte, ab, 'geprueft')
-            self._signal(f'{karte} laden')  # die Programme laedt der Helfer gleichzeitig
-            dateien = {'prozessor': [KLEIN], 'nvidia570': [GROSS]}.get(karte, [GROSS, *HOEREN])
+            varianten, klein = plan(karte, await asyncio.to_thread(self.speicher))
+            LOG.info('Hardware: %s, kleines Modell: %s', varianten, klein)
+            self._signal(f'{varianten[0]} laden')  # die Programme laedt der Helfer gleichzeitig
+            dateien = [KLEIN if klein else GROSS] + ([] if varianten[0].endswith('cpu') or karte == 'prozessor' else HOEREN)
             offen = [d for d in dateien if not self._da(d)]
             self.gesamt = sum(d[2] for d in offen)
             if self.gesamt > shutil.disk_usage(self.modelle).free:
@@ -150,16 +172,27 @@ class Hardware:
             for d in offen:
                 self.text = f'Lade: {d[4]}'
                 await self._laden(d)
-            self.text = 'Lade die Programme und starte sie. Das dauert beim ersten Mal einige Minuten …'
-            ab = int(time.time())
-            self._signal(f'{karte} start')
-            await self._warten(karte, ab)
+            for v in varianten:
+                self.text = 'Lade die Programme und starte sie. Das dauert beim ersten Mal einige Minuten …'
+                ab = int(time.time())
+                self._signal(f'{v} start')
+                try:
+                    await self._warten(v, ab)
+                    if v.endswith('cpu') or v == 'prozessor' or await self._hoert():
+                        karte = v
+                        break
+                    raise Fehler(TEXTE['hoeren'])
+                except Fehler as e:
+                    if v == varianten[-1] or str(e) == TEXTE['pakete']:
+                        raise
+                    LOG.warning('%s: %s Naechster Versuch.', v, e)
         except Fehler as e:
             self.fehler, self.hilfe = str(e), e.hilfe
         except (httpx.HTTPError, OSError) as e:
             LOG.warning('Einrichtung der Hardware: %r', e)
             self.fehler = 'Das Herunterladen wurde unterbrochen. Noch einmal versuchen macht an derselben Stelle weiter.'
         else:
+            self.klein = klein
             self.karte, self.wunsch, self.text = karte, None, 'Fertig, die Box startet neu …'
             self._speichern()
             LOG.info('Eingerichtet fuer %s', karte)
@@ -187,8 +220,30 @@ class Hardware:
             if d['zustand'] == ziel:
                 return
             if d['zustand'] == 'fehler':
-                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else karte.removesuffix('570'), TEXTE['prozessor']), d['schritt'] == 'toolkit' and not truenas())
+                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else re.sub(r'(570|cpu)$', '', karte), TEXTE['prozessor']), d['schritt'] == 'toolkit' and not truenas())
         raise Fehler('Der Helfer antwortet nicht.')
+
+    def auf_karte(self) -> str:
+        if not self.karte or self.karte == 'prozessor':
+            return 'Alles läuft auf dem Prozessor.' if self.karte else ''
+        return ('Das kleinere Sprachmodell' if self.klein else 'Sprachmodell') + (' läuft auf der Karte, die Spracherkennung auf dem Prozessor.' if self.karte.endswith('cpu') else ' und Spracherkennung laufen auf der Karte.')
+
+    async def _hoert(self) -> bool:
+        """Rechnet die Spracherkennung wirklich auf der Karte? Eine Sekunde Stille, ohne den Filter, der sie sonst aussortiert."""
+        self.text = 'Prüfe die Spracherkennung auf der Karte …'
+        b = io.BytesIO()
+        with wave.open(b, 'wb') as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000), w.writeframes(bytes(32000))
+        ende = time.time() + 60
+        while time.time() < ende:
+            try:
+                r = await self.http.post(self.hoeren + '/inference', files={'file': ('ton.wav', b.getvalue(), 'audio/wav')}, data={'vad': 'false'}, timeout=30)
+                if r.status_code == 200 and 'text' in r.json():
+                    return True
+            except (httpx.HTTPError, ValueError, AttributeError):
+                pass
+            await asyncio.sleep(2)
+        return False
 
     # ---------- Modelle laden ----------
     def _da(self, d) -> bool:
@@ -228,5 +283,5 @@ class Hardware:
     def stand(self) -> dict:
         da = gefunden(self.sys + '/bus/pci/devices')
         vorschlag = 'nvidia' if 'nvidia' in da else 'amd' if da else 'prozessor'
-        return {'noetig': not self.karte, 'karte': self.karte and self.karte.removesuffix('570'), 'wunsch': self.wunsch, 'laeuft': self.laeuft, 'gefunden': da, 'vorschlag': vorschlag,
+        return {'noetig': not self.karte, 'karte': self.karte and re.sub(r'(570|cpu)$', '', self.karte), 'auf_karte': self.auf_karte(), 'wunsch': self.wunsch, 'laeuft': self.laeuft, 'gefunden': da, 'vorschlag': vorschlag,
                 'text': self.text, 'fehler': self.fehler, 'befehl': BEFEHL if self.hilfe else None, 'geladen': self.geladen, 'gesamt': self.gesamt}

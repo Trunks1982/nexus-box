@@ -341,7 +341,7 @@ def _kern_neu() -> None:
 
 
 hardware = Hardware(Path(os.environ.get('NEXUS_DATEN', '/daten')) / 'hardware.json', STEUERUNG, kern.modelle.ordner,
-                    _kern_neu) if os.environ.get('NEXUS_HELFER') == '1' else None
+                    _kern_neu, hoeren='http://' + STT_ZIEL) if os.environ.get('NEXUS_HELFER') == '1' else None
 
 
 @app.get('/hardware')

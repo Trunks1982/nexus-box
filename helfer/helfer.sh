@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Startet, aktualisiert und wechselt die Teile der Box. Wartet auf Signale der Webseite in /steuerung:
-#   karte      "<amd|nvidia|nvidia570|prozessor> <pruefen|laden|start>"
+#   karte      "<amd|amdcpu|nvidia|nvidia570|nvidiacpu|prozessor> <pruefen|laden|start>"
 #   neustart, update   der Inhalt wird nicht beachtet
 # Zurück gehen hardware.json, update.json und pakete. Netzwerk braucht der Helfer nicht, das Laden macht Docker.
 set -uo pipefail
 S=${NEXUS_STEUERUNG:-/steuerung}; ORT=${NEXUS_HELFER_ORT:-/helfer}; PROJEKT=${NEXUS_PROJEKT:-nexusbox}
 KARTE=''; NR=0
+NV_PAKET=ghcr.io/ggml-org/llama.cpp:server-cuda
+NV_FRAGE=(--query-gpu=name,memory.used,memory.total,utilization.gpu,power.draw,power.limit,temperature.gpu --format=csv,noheader,nounits)
 
 ablegen() { # stdin -> Datei für die Webseite; mv ersetzt auch einen untergeschobenen Verweis, statt ihm zu folgen
   local t; t=$(mktemp "$S/.ablage.XXXXXX") && cat > "$t" && chmod 644 "$t" && mv -fT "$t" "$S/$1"
@@ -17,7 +19,7 @@ signal() { # Name -> Inhalt (höchstens 30 Zeichen), das Signal ist danach weg
   [ -f "$S/$1" ] || return 1
   head -c 30 "$S/$1" | tr -d '\0'; unlink "$S/$1"
 }
-gueltig() { case $1 in amd|nvidia|nvidia570|prozessor) return 0;; *) return 1;; esac; }
+gueltig() { case $1 in amd|amdcpu|nvidia|nvidia570|nvidiacpu|prozessor) return 0;; *) return 1;; esac; }
 wer_bin_ich() { # Manche Systeme (TrueNAS) geben der App einen eigenen Projektnamen. Der Rechnername ist die Kennung des Containers.
   local p; p=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "${HOSTNAME:-$(hostname)}" 2>/dev/null)
   if [ -n "$p" ] && [ "$p" != '<no value>' ]; then PROJEKT=$p; fi
@@ -37,7 +39,14 @@ nvidia_da() { # Kommt die Karte im Container an? Podman meldet eine fehlende nic
 karte() { # Karte, Schritt
   local neu=$1 alt=$KARTE
   if [[ $neu = nvidia* ]] && ! nvidia_da; then sagt fehler toolkit "$neu"; return; fi
-  if [ "$2" = pruefen ]; then sagt geprueft '' "$neu"; return; fi
+  if [ "$2" = pruefen ]; then
+    if [[ $neu = nvidia* ]]; then   # Wie viel Speicher hat die Karte? Das Werkzeug dafür steckt im Paket des Sprachmodells.
+      sagt laeuft pakete "$neu"
+      teile "$neu" pull llm || { sagt fehler pakete "$neu"; return; }
+      docker run --rm --network none --gpus all --entrypoint nvidia-smi "$NV_PAKET" "${NV_FRAGE[@]}" </dev/null 2>/dev/null | ablegen nvidia.csv
+    fi
+    sagt geprueft '' "$neu"; return
+  fi
   sagt laeuft pakete "$neu"
   if ! teile "$neu" pull; then sagt fehler pakete "$neu"; return; fi
   if [ "$2" != start ]; then sagt geladen pakete "$neu"; return; fi
@@ -124,7 +133,7 @@ aktualisieren() {
 
 werte_nvidia() { # Speicher, Last und Verbrauch der Karte für die Webseite
   local c; c=$(docker ps -q --filter "label=com.docker.compose.project=$PROJEKT-teile" --filter label=com.docker.compose.service=llm | head -1)
-  [ -z "$c" ] || timeout 5 docker exec "$c" nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,power.draw,power.limit,temperature.gpu --format=csv,noheader,nounits </dev/null 2>/dev/null | ablegen nvidia.csv
+  [ -z "$c" ] || timeout 5 docker exec "$c" nvidia-smi "${NV_FRAGE[@]}" </dev/null 2>/dev/null | ablegen nvidia.csv
 }
 
 runde() {
