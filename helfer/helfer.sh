@@ -24,10 +24,23 @@ wer_bin_ich() { # Manche Systeme (TrueNAS) geben der App einen eigenen Projektna
   local p; p=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "${HOSTNAME:-$(hostname)}" 2>/dev/null)
   if [ -n "$p" ] && [ "$p" != '<no value>' ]; then PROJEKT=$p; fi
 }
+ordner() { # Liegen Daten oder Modelle in einem eigenen Ordner statt in einem Volume? Dann Schreibrechte geben und den Ordner
+  # für die übrigen Teile als Volume anmelden. Ziel und Quelle stehen in compose.yaml, nicht in einem Signal.
+  local bild ziel quelle
+  bild=$(docker inspect --format '{{.Image}}' "${HOSTNAME:-$(hostname)}") || return 0
+  while IFS='|' read -r ziel quelle; do
+    case $ziel in /daten|/models) ;; *) continue;; esac
+    docker run --rm --network none --security-opt label=disable -v "$quelle:/x" --entrypoint chown "$bild" 65534:65534 /x </dev/null || echo "Keine Schreibrechte für $quelle"
+    if [ "$ziel" = /models ] && [ "$(docker volume inspect --format '{{.Options.device}}' "${PROJEKT}_modelle-ordner" 2>/dev/null)" != "$quelle" ]; then
+      docker volume rm "${PROJEKT}_modelle-ordner" >/dev/null 2>&1   # nur die eigene Anmeldung, die Dateien im Ordner bleiben
+      docker volume create --opt type=none --opt o=bind --opt "device=$quelle" "${PROJEKT}_modelle-ordner" >/dev/null
+    fi
+  done < <(docker inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Destination}}|{{.Source}}{{println}}{{end}}{{end}}' "$(kern)" 2>/dev/null)
+}
 teile() {
   local k=$1 v; shift
   v=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/models"}}{{.Name}}{{end}}{{end}}' "$(kern)" 2>/dev/null)
-  MODELLE_VOLUME=${v:-${PROJEKT}_modelle} docker compose -p "$PROJEKT-teile" -f "$ORT/teile.yaml" -f "$ORT/teile.$k.yaml" "$@" </dev/null
+  MODELLE_VOLUME=${v:-${PROJEKT}_modelle-ordner} docker compose -p "$PROJEKT-teile" -f "$ORT/teile.yaml" -f "$ORT/teile.$k.yaml" "$@" </dev/null
 }
 kern() { docker ps -q --filter "label=com.docker.compose.project=$PROJEKT" --filter label=com.docker.compose.service=kern | head -1; }
 
@@ -151,6 +164,8 @@ chmod 1777 "$S"
 until docker version >/dev/null 2>&1; do sagt fehler docker ''; sleep 5; done
 if grep -q '"schritt":"docker"' "$S/hardware.json" 2>/dev/null; then sagt neu '' ''; fi
 wer_bin_ich
+for _ in $(seq 30); do [ -z "$(kern)" ] || break; sleep 1; done
+ordner
 k=$(cat "$S/karte_aktiv" 2>/dev/null); if gueltig "$k"; then KARTE=$k; teile "$k" up -d --remove-orphans && merken; fi
 touch "$S/bereit" "$S/update_bereit"
 while :; do runde; sleep 1 & wait $!; done

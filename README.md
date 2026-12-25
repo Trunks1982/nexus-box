@@ -36,6 +36,13 @@ Bei Intel-Grafik lässt sich der Speicher nicht auslesen, dort zählt nur die Pr
 ### TrueNAS
 Unter *Apps*, *Discover Apps*, Menü (⋮), *Install via YAML* einen Namen wie `nexus-box` eingeben und den Inhalt der [`compose.yaml`](compose.yaml) einfügen. Für NVIDIA vorher unter *Apps*, *Configuration*, *Settings* den Treiber einschalten (*Install NVIDIA Drivers*). Noch nicht auf einem echten TrueNAS getestet.
 
+### Alles in einem eigenen Ordner speichern
+Normalerweise legt Docker die Daten selbst ab. Sollen sie in einen bestimmten Ordner, in `compose.yaml` bei `kern` die Zeile `volumes` ändern, immer mit dem ganzen Pfad:
+```yaml
+    volumes: ["/mnt/pool/nexus-box/daten:/daten", "/mnt/pool/nexus-box/modelle:/models", "steuerung:/steuerung"]
+```
+Die Ordner und Schreibrechte legt die Box selbst an. In `daten` liegen Einstellungen, Stimmprofile und der Zugang zu Home Assistant, also gut für eine Sicherung.
+
 ### Podman
 Zuerst `systemctl --user enable --now podman.socket`, dann neben die `compose.yaml` eine Datei `.env` legen mit `DOCKER_SOCK=/run/user/1000/podman/podman.sock` (1000 ist die eigene Benutzernummer, siehe `id -u`). Starten mit `podman-compose up -d`. Damit die Box nach dem Einschalten von selbst startet: `systemctl --user enable podman-restart.service` und `loginctl enable-linger`.
 
