@@ -226,7 +226,7 @@ class Hardware:
     def auf_karte(self) -> str:
         if not self.karte or self.karte == 'prozessor':
             return 'Alles läuft auf dem Prozessor.' if self.karte else ''
-        return ('Das kleinere Sprachmodell' if self.klein else 'Sprachmodell') + (' läuft auf der Karte, die Spracherkennung auf dem Prozessor.' if self.karte.endswith('cpu') else ' und Spracherkennung laufen auf der Karte.')
+        return ('Das kleinere Sprachmodell' if self.klein else 'Sprachmodell') + (' läuft auf der Karte, Whisper auf dem Prozessor.' if self.karte.endswith('cpu') else ' und Whisper laufen auf der Karte.')
 
     async def _hoert(self) -> bool:
         """Rechnet die Spracherkennung wirklich auf der Karte? Eine Sekunde Stille, ohne den Filter, der sie sonst aussortiert."""

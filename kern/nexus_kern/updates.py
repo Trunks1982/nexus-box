@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 
 LOG = logging.getLogger('nexus_kern')
-NAMEN = {'llm': 'llama.cpp (Sprachmodell)', 'whisper': 'Spracherkennung', 'piper': 'Piper (Stimme der Box)', 'suche': 'SearXNG (Internetsuche)'}
+NAMEN = {'llm': 'llama.cpp (Sprachmodell)', 'whisper': 'Whisper (Spracherkennung)', 'piper': 'Piper (Stimme der Box)', 'suche': 'SearXNG (Internetsuche)'}
 ARTEN = ', '.join(('application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
                    'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'))
 TAG = 86400

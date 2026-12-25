@@ -5,10 +5,16 @@ Mit Grafikkarte wird hiervon nichts benutzt.
 """
 from __future__ import annotations
 
+import difflib
+import json
 import re
 
+import httpx
+
 from .autokorrektur import _n
-from .wahrheit import nennt_raum, nur_frage
+from .bestaetigung import bestaetigung
+from .musik import _treffer as musik_treffer
+from .wahrheit import fehlgeschlagen, nennt_raum, nur_frage
 
 SCHALTBAR = {'light', 'switch', 'fan'}
 AUS = re.compile(r'\b(aus|ab|ausmach\w*|ausschalt\w*|abschalt\w*|abstell\w*|ausknips\w*)\b', re.I)
@@ -19,6 +25,15 @@ LICHT = re.compile(r'\b(licht|lichter|lampen?)\b', re.I)
 ALLGEMEIN = re.compile(r'^(das |die |der )?(licht|lichter|lampen?|rollos?|rollladen|rolladen)\b', re.I)
 UEBERALL = re.compile(r'\b(wo|wer|welche\w*|überall|räume\w*|haus|hause|am \w+sten)\b', re.I)
 PLURAL = re.compile(r'\b(alle\w*|lichter|lampen)\b', re.I)
+FARBE = re.compile(r'(?<![a-zäöüß])(rot|grün|blau|gelb|orange|lila|violett|pink|rosa|türkis|cyan|magenta|weiß|warm|kalt|kühl|neutral|bunt|gold)|farb|kelvin|tageslicht', re.I)
+WERT = re.compile(r'\d|prozent|hell|dunk|dimm|halb|voll|stark|schwach|maxim|minim|stufe', re.I)
+PROZENT = re.compile(r'\b(\d{1,3}) ?(?:%|prozent\b)', re.I)
+WO = re.compile(r'\b(wo|wohin)\b', re.I)
+SPIEL = re.compile(r'\b(spiel\w*|abspiel\w*)\b', re.I)
+STUMM = re.compile(r'stumm|mute|\b(ton|laut\w*|leise\w*|still|ruhe)\b', re.I)
+SCHALTWORT = re.compile(r'\b(mach\w*|\w*schalt\w*|stell\w*|dreh\w*|fahr\w*|fähr\w*|öffne\w*|schließ\w*|knips\w*|lass\w*|setz\w*|sperr\w*|dimm\w*|auf|zu|hoch|runter|rauf|rollo\w*|rol+ad\w*|tür\w*|tor|schloss)\b', re.I)
+LENKBAR = {'light', 'switch', 'fan', 'cover', 'lock', 'media_player'}
+KAPUTT = re.compile(r'<\s*/?\s*(tool_?call|function|parameter)', re.I)
 FUELL = re.compile(r'^\W*(?:(?:und|dann|so|ok|okay|also|jetzt)\b\W*)+', re.I)
 
 
@@ -29,7 +44,7 @@ def ohne_fuellwort(satz: str) -> str:
 
 def richtung(satz: str) -> str | None:
     """'HassTurnOn' oder 'HassTurnOff', wenn der Satz eindeutig nur eins davon verlangt."""
-    if satz.strip().endswith('?') or nur_frage(satz) or VERNEINT.search(satz):
+    if satz.strip().endswith('?') or nur_frage(satz) or VERNEINT.search(satz) or SPIEL.search(satz):  # „Spiel … ab“
         return None
     an, aus = bool(AN.search(satz)), bool(AUS.search(satz))
     return None if an == aus else 'HassTurnOn' if an else 'HassTurnOff'
@@ -102,6 +117,8 @@ def richten(kurz: str, args: dict, satz: str, haus) -> dict:
         args.pop('domain', None)
     bekannt = [g for g in haus.geraete if args.get('name') and _n(args['name']) in map(_n, g.alle_namen())]
     raeume = {_n(b): b for b in haus.bereiche}
+    if args.get('name') and not bekannt and _n(args['name']) in raeume and LICHT.search(satz) and kurz in ('HassTurnOn', 'HassTurnOff', 'HassLightSet'):
+        args['area'], args['domain'], d = raeume[_n(args.pop('name'))], ['light'], ['light']  # Raum statt Geraet: „Licht im Büro“
     if args.get('name') and not bekannt and d and _n(str(args.get('area') or '')) in raeume and ALLGEMEIN.search(args['name']):
         args.pop('name')  # „Licht im Badezimmer“ ist kein Geraet: der Raum genuegt
     im_satz = [g for g in haus.geraete if any(nennt_raum(satz, x) for x in g.alle_namen())]
@@ -121,6 +138,14 @@ def richten(kurz: str, args: dict, satz: str, haus) -> dict:
             and bekannt[0] not in im_satz and nennt_raum(satz, bekannt[0].bereich or '-')):
         args = {'area': bekannt[0].bereich, 'domain': ['light']}  # „alle Lichter“ ist mehr als eine Lampe
         bekannt = []
+    if kurz == 'HassLightSet':  # Farbe oder Helligkeit, von der im Satz nichts steht
+        teil = teilsatz(args, satz, haus)
+        teil = teil if richtung(teil) else satz
+        if not FARBE.search(teil):
+            args.pop('color', None)
+            args.pop('temperature', None)
+        if richtung(teil) and not WERT.search(teil):
+            args.pop('brightness', None)
     # „Schalte das Licht aus“ ohne Raum und Geraet meint den Raum, in dem gesprochen wird
     raum = getattr(haus, 'raum', '')
     if (kurz in ('HassTurnOn', 'HassTurnOff', 'HassLightSet') and getattr(haus, 'allein', False) and raum and _n(raum) in raeume and bekannt
@@ -156,3 +181,187 @@ def angaben(args: dict, satz: str, haus) -> dict:
         for k in ('area', 'floor', 'domain', 'device_class'):
             args.pop(k, None)
     return args
+
+
+# ---------- Weniger schreiben lassen ----------
+def einzeln(satz: str) -> bool:
+    """Ein einziger Wunsch, der nicht mehrere Lampen meint"""
+    return len([x for x in TEILE.split(ohne_fuellwort(satz)) if x.strip()]) == 1 and not PLURAL.search(satz) and not nur_frage(satz) and not VERNEINT.search(satz)
+
+
+ALLERWELT = {'licht', 'lichter', 'lampe', 'lampen', 'das licht', 'die lampe'}  # so heisst manches Geraet, gemeint ist damit im Satz aber keins davon
+
+
+def raumnamen(haus) -> set[str]:
+    """Manche Geraete heissen zusaetzlich wie ihr Raum („Wohnzimmer“, „im Büro“). „Licht im Wohnzimmer“ meint aber alle Lampen dort."""
+    return {v + _n(b) for b in haus.bereiche for v in ('', 'im ', 'in ', 'in der ', 'auf der ', 'auf dem ')}
+
+
+def genuegt(kurz: str, name: str, satz: str, haus) -> dict | None:
+    """Das Modell hat Werkzeug und Geraet geschrieben. Steht damit alles fest? -> Angaben, sonst weiterschreiben lassen"""
+    if kurz in ('HassTurnOn', 'HassTurnOff', 'HassLightSet') and raeume_schalten(satz, haus):
+        return {'name': name}  # die Raeume stehen alle im Satz, siehe je_raum
+    ziele = [g for g in haus.geraete if _n(name) in map(_n, g.alle_namen())]
+    if len(ziele) != 1:
+        return None
+    g = ziele[0]
+    allein = g.domain == 'light' and LICHT.search(satz) and g.bereich and sum(x.domain == 'light' and x.bereich == g.bereich for x in haus.geraete) == 1
+    raeume = raumnamen(haus) | ALLERWELT
+    if not allein and not any(nennt_raum(satz, x) for x in g.alle_namen() if _n(x) not in raeume):
+        return None
+    if kurz in ('HassTurnOn', 'HassTurnOff'):
+        return None if WERT.search(satz) or FARBE.search(satz) else {'name': name}
+    if kurz not in ('HassLightSet', 'HassSetPosition') or FARBE.search(satz):
+        return None
+    zahlen = PROZENT.findall(satz)
+    if len(zahlen) == 1 and len(re.findall(r'\d+', satz)) == 1 and int(zahlen[0]) <= 100:
+        return {'name': name, 'brightness' if kurz == 'HassLightSet' else 'position': int(zahlen[0])}
+    return {'name': name} if kurz == 'HassLightSet' and richtung(satz) and not WERT.search(satz) else None
+
+
+async def kurz_fragen(http, url: str, anfrage: dict, satz: str, haus) -> httpx.Response:
+    """Wie eine normale Anfrage, hoert aber auf, sobald Werkzeug und Geraet feststehen. Raum, Stockwerk und Typ danach braucht niemand."""
+    inhalt, rufe, zeiten, ende, letzte = '', [], {}, None, {}
+    async with http.stream('POST', url, json={**anfrage, 'stream': True, 'timings_per_token': True, 'stream_options': {'include_usage': True}}) as r:
+        if r.status_code >= 400:
+            return httpx.Response(r.status_code, content=await r.aread(), request=r.request)
+        async for zeile in r.aiter_lines():
+            if not zeile.startswith('data:') or zeile[5:].strip() == '[DONE]':
+                continue
+            d = json.loads(zeile[5:])
+            if d.get('error'):
+                return httpx.Response(500, json=d, request=r.request)
+            zeiten, letzte = d.get('timings') or zeiten, {**letzte, **{k: v for k, v in d.items() if v is not None}}
+            for c in d.get('choices') or []:
+                ende = c.get('finish_reason') or ende
+                inhalt += (c.get('delta') or {}).get('content') or ''
+                for t in (c.get('delta') or {}).get('tool_calls') or []:
+                    i, f = t.get('index', 0), t.get('function') or {}
+                    while len(rufe) <= i:
+                        rufe.append({'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
+                    rufe[i]['id'] = t.get('id') or rufe[i]['id']
+                    rufe[i]['function']['name'] += f.get('name') or ''
+                    rufe[i]['function']['arguments'] += f.get('arguments') or ''
+            if len(rufe) == 1 and (m := re.match(r'\{\s*"(?:name|area)"\s*:\s*("(?:[^"\\]|\\.)*")', rufe[0]['function']['arguments'])):
+                if a := genuegt(rufe[0]['function']['name'].split('__')[-1], json.loads(m.group(1)) if '"name"' in m.group(0) or raeume_schalten(satz, haus) else '', satz, haus):
+                    rufe[0]['function']['arguments'], ende = json.dumps(a, ensure_ascii=False), 'tool_calls'
+                    break  # Verbindung zu = das Modell hoert auf zu rechnen
+    nutzung = letzte.get('usage') or {'prompt_tokens': (zeiten.get('cache_n') or 0) + (zeiten.get('prompt_n') or 0), 'completion_tokens': zeiten.get('predicted_n') or 0}
+    nutzung.setdefault('total_tokens', nutzung['prompt_tokens'] + nutzung['completion_tokens'])
+    nachricht = {'role': 'assistant', 'content': inhalt or None, **({'tool_calls': rufe} if rufe else {})}
+    return httpx.Response(200, request=httpx.Request('POST', url), json={
+        'id': letzte.get('id', 'nexus'), 'object': 'chat.completion', 'created': letzte.get('created', 0), 'model': letzte.get('model', ''),
+        'choices': [{'index': 0, 'message': nachricht, 'finish_reason': ende or 'stop'}], 'usage': nutzung, 'timings': zeiten})
+
+
+def bestaetigungen(satz: str, rufe: list, haus) -> str | None:
+    """„Licht am Bett aus und das Licht im Büro an“: Ist jeder Teil erledigt, je ein kurzer Satz statt einer weiteren Runde"""
+    teile = [x.strip() for x in TEILE.split(satz) if x.strip()]
+    if len(teile) < 2 or len(rufe) != len(teile) or _frage(satz):
+        return None
+    passend = [teilsatz(a, satz, haus) for _, a, _ in rufe]
+    if sorted(passend) != sorted(teile):
+        return None
+    saetze = [bestaetigung(t, [r], haus) for t, r in zip(passend, rufe)]
+    return ' '.join(saetze) if all(saetze) else None
+
+
+def _frage(satz: str) -> bool:
+    return satz.strip().endswith('?') or nur_frage(satz) or bool(VERNEINT.search(satz))
+
+
+def personen(satz: str, haus) -> list[str]:
+    """„Wo sind Alex und Kim?“ -> beide; [] = nicht eindeutig nur danach gefragt"""
+    if not WO.search(satz) or AN.search(satz) or AUS.search(satz):
+        return []
+    da = [g for g in haus.geraete if any(nennt_raum(satz, x) for x in g.alle_namen())]
+    namen = {_n(g.name): g for g in haus.geraete if g.domain == 'person'}
+    for w in re.findall(r'(?<=\s)[A-ZÄÖÜ]\w{2,}', satz):  # Vornamen kommen oft in anderer Schreibweise an
+        if not any(nennt_raum(w, t) for g in da for x in g.alle_namen() for t in x.split()):
+            nah = difflib.get_close_matches(_n(w), list(namen), n=2, cutoff=0.8)
+            if len(nah) != 1:
+                return []  # nach jemand Unbekanntem gefragt: nicht einfach weglassen
+            if namen[nah[0]] not in da:
+                da.append(namen[nah[0]])
+    return [g.name for g in da] if len(da) > 1 and all(g.domain == 'person' for g in da) else []
+
+
+# ---------- Mehrere Raeume, grundlose Aufrufe, Abschluss ----------
+def verstanden(satz: str, haus) -> str:
+    """„Wadezimmer“ -> „Badezimmer“, wenn es nur ein Raum sein kann"""
+    raeume = {_n(b): b for b in haus.bereiche}
+    bekannt = [*haus.bereiche, *(x for g in haus.geraete for x in g.alle_namen())]
+    if len(satz.split()) <= 6 and (AN.search(satz) or AUS.search(satz)):  # „Nicht im Büro an“ war „Licht im Büro an“
+        satz = re.sub(r'^\W*Nicht(?= (?:an|aus|im|in|wieder)\b)', 'Licht', satz)
+    for w in re.findall(r'\b[A-ZÄÖÜ]\w{5,}', satz):
+        if any(nennt_raum(x, w) for x in bekannt):
+            continue
+        nah = sorted(((difflib.SequenceMatcher(None, _n(w), n).ratio(), b) for n, b in raeume.items()), reverse=True)
+        if nah and nah[0][0] >= 0.88 and (len(nah) == 1 or nah[0][0] - nah[1][0] > 0.05):
+            satz = re.sub(rf'\b{re.escape(w)}\b', nah[0][1], satz)
+    return satz
+
+
+def raeume_schalten(satz: str, haus) -> list[str]:
+    """„Licht im Schlafzimmer und Badezimmer an“ -> beide Raeume; [] = der Satz verlangt noch etwas anderes"""
+    if not richtung(satz) or not LICHT.search(satz) or WERT.search(satz) or FARBE.search(satz) or re.search(r'\b(außer|wenn|falls|bis|in \w+ (minute|stunde)\w*)\b', satz, re.I):
+        return []
+    da = [b for b in haus.bereiche if nennt_raum(satz, b)]
+    da = [b for b in da if not any(b != c and _n(b) in _n(c) for c in da)]
+    if len(da) < 2 or not all(any(g.domain == 'light' and g.bereich == b for g in haus.geraete) for b in da):
+        return []
+    rest = f' {_n(satz)} '
+    for b in da:
+        rest = rest.replace(f' {_n(b)} ', ' ')
+    fremd = [w for w in re.findall(r'(?<=\s)[A-ZÄÖÜ]\w+', satz) if f' {_n(w)} ' in rest and not LICHT.fullmatch(w)]
+    return [] if fremd else sorted(da, key=lambda b: _n(satz).find(_n(b)))
+
+
+def je_raum(satz: str, haus, vorher: list, erlaubt: set[str]) -> list[tuple[str, dict]] | None:
+    """-> die noch fehlenden Aufrufe, einer je Raum; None = trifft hier nicht zu"""
+    raeume = raeume_schalten(satz, haus)
+    ziel = next((e for e in erlaubt if e.split('__')[-1] == richtung(satz)), None) if raeume else None
+    if not ziel:
+        return None
+    alle = [(ziel, {'area': b, 'domain': ['light']}) for b in raeume]
+    return [(n, a) for n, a in alle if (n, json.dumps(a, sort_keys=True)) not in vorher]
+
+
+def begruendet(kurz: str, args: dict, satz: str, haus) -> dict | None:
+    """Kommt der Aufruf ueberhaupt aus diesem Satz? „Spiel …“ darf keine Lampe ausschalten. -> Angaben oder None"""
+    if kurz in ('HassMediaPlayerMute', 'HassMediaPlayerUnmute'):
+        return args if STUMM.search(satz) else None
+    if kurz not in ('HassTurnOn', 'HassTurnOff', 'HassLightSet', 'HassSetPosition'):
+        return args
+    typen = _ziel_typen(args, haus)
+    if not typen or not typen <= LENKBAR or _nennt(satz, args, haus):
+        return args
+    genannt = [b for b in haus.bereiche if nennt_raum(satz, b)]
+    if typen == {'light'} and not getattr(haus, 'gelernt', False):  # „Stehlampe“, „Gästezimmer“: gibt es nicht, also auch nichts anderes schalten
+        ziele = [g for g in haus.geraete if g.domain == 'light' and (_n(args['name']) in map(_n, g.alle_namen()) if args.get('name') else _n(g.bereich or '') == _n(args.get('area') or '-'))]
+        worte = _n(' '.join(x for g in ziele for x in [*g.alle_namen(), g.bereich or '']))
+        bekannte = [*haus.bereiche, *(x for g in haus.geraete for x in g.alle_namen())]
+        for w in re.findall(r'\b[A-ZÄÖÜ]\w+', satz):
+            if (m := re.fullmatch(r'(\w{3,}?)(lampen?|lichter|licht|leuchten?|zimmer|raum)', _n(w))) and m.group(1) not in worte and not any(nennt_raum(x, w) for x in bekannte):
+                return None
+    if genannt and kurz in ('HassTurnOn', 'HassTurnOff') and typen == {'light'} and not getattr(haus, 'allein', False) and len(genannt) == 1:
+        return {'area': genannt[0], 'domain': ['light']}  # „Badezimmer war es“: der Raum gilt, nicht das Geraet von vorhin
+    if SPIEL.search(satz):
+        return None
+    if any(x.search(satz) for x in (AN, AUS, LICHT, WERT, FARBE, SCHALTWORT)):
+        return args
+    return args if not genannt and not getattr(haus, 'allein', False) and len(satz.split()) <= 3 else None  # „Ja bitte“
+
+
+def fazit(rufe: list, haus, ergebnisse: list[str]) -> str:
+    """Was in dieser Runde wirklich geklappt hat, je ein kurzer Satz; '' = nichts Eindeutiges"""
+    saetze = []
+    for name, a, inhalt in rufe:
+        if fehlgeschlagen(inhalt):
+            continue
+        if name == 'play_media' and '"success":true' in inhalt.replace('\\', '').replace(' ', ''):
+            titel = next((x.get('title') for e in ergebnisse for x in musik_treffer(e) or [] if x['media_content_id'] == a.get('media_content_id')), None)
+            saetze.append(f'{titel.strip()} läuft.' if titel else 'Die Musik läuft.')
+        elif x := bestaetigung('Licht', [(name, a, inhalt)], haus):
+            saetze.append(x)
+    return ' '.join(dict.fromkeys(saetze))

@@ -126,13 +126,13 @@ class Protokoll:
 
     def auswerten(self, geraete: int, prozessor: bool) -> dict:
         """Wo bleibt die Zeit im Mittel, und was hilft?"""
-        x = [e for e in self.liste if e['art'] == 'satz' and not e['fehler'] and any(s['art'] == 'modell' for s in e['schritte'])]
+        x = [e for e in self.liste if e['art'] == 'satz' and not e['fehler'] and any(s['art'] == 'modell' or s['was'].startswith('Selbst ') for s in e['schritte'])]
         if len(x) < 5:
             return {'anzahl': len(x), 'mittel': None, 'hinweis': f'Nach 5 Fragen oder Befehlen steht hier, was am längsten dauert. Bisher: {len(x)}.'}
         mittel = {t: sum(e['zeiten'][t] for e in x) / len(x) for t in TEILE}
         gesamt = sum(mittel.values()) or 1
         rufe = [s for e in x for s in e['schritte'] if s['art'] == 'modell']
-        neu = sum(s['neu'] or 0 for s in rufe) / len(rufe)
+        neu = sum(s['neu'] or 0 for s in rufe) / max(1, len(rufe))
         extra = sum(s['lesen'] + s['schreiben'] for s in rufe if s['was'] != HAUPT) / len(x)
         am = max(TEILE, key=mittel.get)
         hinweis = {

@@ -26,6 +26,7 @@ DATEIEN = {
     'zuhause.json': ('Zugang zu Home Assistant', 'Adresse und Zugangsschlüssel der Live-Verbindung'),
     'einstellungen.json': ('Einstellungen', 'Was auf dieser Webseite geändert wurde'),
     'versionen.json': ('Versionsnummern', 'Welche Version zu welchem Programmpaket gehört'),
+    'hoeren.json': ('Spracherkennung', 'Whisper oder Parakeet'),
     'modelle.json': ('Modellwahl', 'Gewähltes Sprachmodell und gemessener Speicherbedarf'),
 }
 
@@ -139,7 +140,7 @@ def gespeichert(ordner: Path | None) -> list[dict]:
     return out
 
 
-async def stand(kern, stimmen, stt_karte: bool, stt_an: bool, tts_ziel: str | None, ordner: Path | None, whisper_version: str | None = None) -> dict:
+async def stand(kern, stimmen, stt_karte: bool, stt_an: bool, tts_ziel: str | None, ordner: Path | None, whisper_version: str | None = None, hoeren=None) -> dict:
     name, modelle = kern.llm_modell, kern.modelle.ordner
     liste, props, suchdienst, piper = await asyncio.gather(
         _json(kern.http, kern.llm_url + '/v1/models'), _json(kern.http, kern.llm_url + '/props'),
@@ -159,14 +160,14 @@ async def stand(kern, stimmen, stt_karte: bool, stt_an: bool, tts_ziel: str | No
         'denken': {'name': name, 'hersteller': angaben.get('base_model.0.organization'), 'verkleinert_von': angaben.get('quantized_by'),
                    'lizenz': angaben.get('license'), 'parameter': meta.get('n_params'), 'bits': bits(name), 'groesse': groesse(datei),
                    'kontext': meta.get('n_ctx'), 'belegt': kern.kontext_belegt, 'tempo': round(sum(kern.tempo) / len(kern.tempo)) if kern.tempo else None},
-        'hoeren': {'name': whisper_name(HOEREN), 'bits': bits(HOEREN.removesuffix('.bin')), 'groesse': groesse(modelle / HOEREN) if HOEREN and stt_karte else None,
+        'hoeren': {'name': 'Parakeet TDT 0.6B v3', 'hersteller': 'NVIDIA', 'lizenz': 'cc-by-4.0', 'bits': 8, 'groesse': 671607391, 'karte': False, 'filter': False} if hoeren and hoeren.aktiv else {'name': whisper_name(HOEREN), 'bits': bits(HOEREN.removesuffix('.bin')), 'groesse': groesse(modelle / HOEREN) if HOEREN and stt_karte else None,
                    'karte': stt_karte, 'filter': stt_karte and (modelle / FILTER).exists()} if stt_an else None,
         'stimme': {'an': stimmen.aktiv, 'personen': len(stimmen.profile)} if stimmen and stimmen.modell else None,
         'sprechen': {'name': STIMME or None} if tts_ziel else None,
         'programme': [{'name': n, 'version': v, 'zweck': z} for n, v, z, da in (
             ('llama.cpp', props.get('build_info'), 'führt das Sprachmodell aus', True),
             ('whisper.cpp' if stt_karte else 'wyoming-whisper', whisper_version, 'führt die Spracherkennung aus', stt_an),
-            ('sherpa-onnx', _paket('sherpa-onnx'), 'vergleicht Stimmen', bool(stimmen and stimmen.modell)),
+            ('sherpa-onnx', _paket('sherpa-onnx'), 'erkennt Sprache (Parakeet) und vergleicht Stimmen' if hoeren and hoeren.aktiv else 'vergleicht Stimmen', bool(stimmen and stimmen.modell)),
             ('Piper', piper, 'erzeugt die Stimme der Box', bool(tts_ziel)),
             ('SearXNG', suchdienst.get('version'), 'fragt Suchmaschinen', bool(kern.suche))) if da],
         'internet': {'an': bool(kern.suche and kern.e.werte['internet']), 'maschinen': maschinen},

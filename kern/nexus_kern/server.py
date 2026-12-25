@@ -35,6 +35,7 @@ from .melden import Melder
 from .modelle import Modelle, karte_lesen
 from .neuheiten import Neuheiten
 from .suche import Suche
+from .hoeren import NAME as PARAKEET, Hoeren
 from .updates import Updates, selbsttest
 from .zuhause import Zuhause
 from .stimmen import Stimmen, karten_erkennung, vermittler
@@ -63,7 +64,9 @@ STT_PORT = int(os.environ.get('NEXUS_STT_PORT', '0'))
 STT_ZIEL = os.environ.get('NEXUS_STT_ZIEL', '127.0.0.1:10301')
 STT_KARTE = os.environ.get('NEXUS_STT_ART', 'wyoming') == 'karte'  # whisper.cpp auf der Grafikkarte
 TTS_PORT = int(os.environ.get('NEXUS_TTS_PORT', '0'))
+hoeren = None
 if STT_PORT:
+    hoeren = Hoeren(Path(os.environ['NEXUS_DATEN']) / 'hoeren.json' if os.environ.get('NEXUS_DATEN') else None, Path(os.environ.get('NEXUS_MODELL_ORDNER', '/models')))
     stimmen = kern.stimmen = Stimmen(os.environ.get('NEXUS_STIMM_MODELL', '/app/stimme.onnx'),
                                      Path(os.environ.get('NEXUS_DATEN', '/daten')) / 'stimmen.json')
 
@@ -130,11 +133,13 @@ async def lebenszyklus(_app):
     nachsehen = asyncio.create_task(updates.taeglich(lambda: kern.e.werte['update_suche']))
     stt = None
     if stimmen:
-        stt = await (karten_erkennung(stimmen, STT_PORT, 'http://' + STT_ZIEL) if STT_KARTE
-                     else vermittler(stimmen, STT_PORT, STT_ZIEL))
+        stt = await (karten_erkennung(stimmen, STT_PORT, 'http://' + STT_ZIEL, hoeren=hoeren) if STT_KARTE
+                     else vermittler(stimmen, STT_PORT, STT_ZIEL, hoeren))
+        parakeet = asyncio.create_task(hoeren.bereitstellen() if not hardware or hardware.karte else asyncio.sleep(0))  # vor der Kartenwahl nichts laden
     yield
     if stt:
         stt.close()
+        parakeet.cancel()
     warm.cancel()
     nachsehen.cancel()
     kern.zuhause.stoppen()
@@ -269,21 +274,47 @@ async def modell_waehlen(request: Request):
     return stand
 
 
+# ---------------- Spracherkennung waehlen ----------------
+def hoert() -> tuple[str, bool]:
+    """-> (Name, rechnet auf der Grafikkarte)"""
+    return (PARAKEET, False) if hoeren and hoeren.aktiv else (technik.whisper_name(technik.HOEREN), STT_KARTE)
+
+
+@app.get('/hoeren')
+async def hoeren_lesen():
+    return {**hoeren.stand(), 'whisper': technik.whisper_name(technik.HOEREN), 'karte': STT_KARTE} if hoeren else {'wahl': None}
+
+
+@app.post('/hoeren')
+async def hoeren_waehlen(request: Request):
+    try:
+        if not hoeren:
+            raise Fehler('Hier läuft keine Spracherkennung.')
+        hoeren.waehlen((await request.json()).get('wahl'))
+    except (Fehler, ValueError, AttributeError) as e:
+        return JSONResponse({'error': {'message': str(e) if isinstance(e, Fehler) else 'Ungültige Angaben.'}}, status_code=409)
+    except OSError as e:
+        LOG.warning('Wahl der Spracherkennung nicht gespeichert: %s', e)
+        return JSONResponse({'error': {'message': 'Speichern hat nicht geklappt.'}}, status_code=500)
+    return await hoeren_lesen()
+
+
 @app.get('/status')
 async def status():
-    async def aus():
-        return None
-    modelle, hoeren, sprechen, suche = await asyncio.gather(
+    async def aus(wert=None):
+        return wert
+    name, auf_karte = hoert()
+    modelle, da, sprechen, suche = await asyncio.gather(
         kern.modelle.stand(),
-        (_lebt_http('http://' + STT_ZIEL) if STT_KARTE else _lebt_port(STT_ZIEL)) if STT_PORT else aus(),
+        aus(True) if hoeren and hoeren.aktiv else (_lebt_http('http://' + STT_ZIEL) if STT_KARTE else _lebt_port(STT_ZIEL)) if STT_PORT else aus(),
         _lebt_port(f'127.0.0.1:{TTS_PORT}') if TTS_PORT else aus(),
         kern.suche.lebt() if kern.suche and kern.e.werte['internet'] else aus())
 
     def mitte(werte):
         return round(statistics.median(werte), 2) if werte else None
     modell = modelle['geladen'] and await _lebt_http(kern.llm_url)
-    return {'modell': modell, 'modell_name': modelle['aktiv'], 'laedt': modelle['laedt'], 'gpu': await karte_lesen(), 'hoeren': hoeren, 'sprechen': sprechen, 'suche': suche, 'karte': STT_KARTE,
-            'hoeren_name': technik.whisper_name(technik.HOEREN), 'sprechen_name': technik.STIMME,
+    return {'modell': modell, 'modell_name': modelle['aktiv'], 'laedt': modelle['laedt'], 'gpu': await karte_lesen(), 'hoeren': da, 'sprechen': sprechen, 'suche': suche, 'karte': auf_karte,
+            'hoeren_name': name, 'sprechen_name': technik.STIMME,
             'stimmen': bool(stimmen and stimmen.modell and stimmen.aktiv), 'personen': len(stimmen.profile) if stimmen else 0,
             'zuhause': kern.zuhause.uebersicht(), 'geraete': kern.geraete, 'faehigkeiten': len(kern.angebot),
             'dauer_hoeren': mitte(stimmen.dauer) if stimmen else None, 'dauer_modell': mitte(kern.dauer),
@@ -293,12 +324,12 @@ async def status():
 @app.get('/technik')
 async def technik_lesen():
     return await technik.stand(kern, stimmen, STT_KARTE, bool(STT_PORT), f'127.0.0.1:{TTS_PORT}' if TTS_PORT else None,
-                               Path(os.environ['NEXUS_DATEN']) if os.environ.get('NEXUS_DATEN') else None, updates.version('whisper'))
+                               Path(os.environ['NEXUS_DATEN']) if os.environ.get('NEXUS_DATEN') else None, updates.version('whisper'), hoeren)
 
 
 # ---------------- Protokoll ----------------
 def _prozessor() -> bool:
-    return bool(STT_PORT) and not STT_KARTE
+    return bool(STT_PORT) and not hoert()[1] and not hoeren.aktiv  # bei Parakeet braeuchte es keine Karte
 
 
 @app.get('/protokoll')
@@ -318,7 +349,7 @@ async def protokoll_bericht():
     karte = await karte_lesen() or {}
     return JSONResponse(kern.protokoll.bericht(kern.geraete, _prozessor(), {
         **protokoll.rechner(), 'karte': karte.get('name'), 'karte_speicher': karte.get('gesamt'), 'karte_belegt': karte.get('belegt'), 'karte_auslastung': karte.get('auslastung'),
-        'aufteilung': hardware.karte if hardware else None, 'sprachmodell': kern.llm_modell, 'hoeren': technik.whisper_name(technik.HOEREN), 'hoeren_auf_karte': STT_KARTE}),
+        'aufteilung': hardware.karte if hardware else None, 'sprachmodell': kern.llm_modell, 'hoeren': hoert()[0], 'hoeren_auf_karte': hoert()[1]}),
         headers={'Cache-Control': 'no-store'})
 
 
@@ -469,9 +500,15 @@ async def einrichtung_fertig():
 
 
 # ---------------- Updates ----------------
+def updates_stand() -> dict:
+    """Dazu, was in der Box selbst steckt und nur mit ihr neu wird: Parakeet"""
+    fest = [{'name': 'Parakeet (Spracherkennung)', 'version': hoeren.version(), 'aktiv': hoeren.aktiv}] if hoeren and (hoeren.aktiv or hoeren.stand()['da']) else []
+    return {**updates.stand(), 'fest': fest}
+
+
 @app.get('/updates')
 async def updates_lesen():
-    return updates.stand()
+    return updates_stand()
 
 
 @app.post('/updates/suchen')
@@ -479,7 +516,7 @@ async def updates_suchen():
     if not updates.pakete():
         return JSONResponse({'error': {'message': 'Der installierte Stand ist nicht bekannt. Läuft der Helfer der Box?'}}, status_code=409)
     await updates.suchen()
-    return updates.stand()
+    return updates_stand()
 
 
 @app.post('/updates/installieren')
@@ -494,7 +531,7 @@ async def updates_installieren():
         LOG.warning('Update-Signal nicht moeglich: %s', e)
         return JSONResponse({'error': {'message': 'Das Update ließ sich nicht starten.'}}, status_code=500)
     LOG.info('Update ueber die Webseite')
-    return updates.stand()
+    return updates_stand()
 
 
 @app.post('/selbsttest')

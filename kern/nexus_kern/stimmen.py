@@ -284,7 +284,7 @@ class Stimmen:
                             'werte': {k: round(v, 2) for k, v in z['werte'].items()}} if z else None}
 
 
-# ---------- Spracherkennung auf der Grafikkarte (whisper.cpp) ----------
+# ---------- Spracherkennung (whisper.cpp auf der Grafikkarte, Parakeet) ----------
 MAX_SEKUNDEN = 60
 
 
@@ -298,9 +298,8 @@ def _wav(ton: bytes, rate: int, breite: int, kanaele: int) -> bytes:
     return puffer.getvalue()
 
 
-async def karten_erkennung(stimmen: Stimmen, port: int, url: str, sprache: str = 'de'):
-    """Spricht mit Home Assistant Wyoming und fragt whisper.cpp per HTTP."""
-    import httpx
+def erkennung(stimmen: Stimmen, erkennen, sprache: str = 'de'):
+    """Spricht mit Home Assistant Wyoming, den Text liefert erkennen(ton, form). -> Bedienung fuer eine Verbindung"""
     from wyoming.asr import Transcript
     from wyoming.audio import AudioChunk, AudioStart, AudioStop
     from wyoming.event import async_read_event, async_write_event
@@ -310,16 +309,6 @@ async def karten_erkennung(stimmen: Stimmen, port: int, url: str, sprache: str =
                                 installed=True, version='1', models=[
                                     AsrModel(name='whisper', description='Whisper', attribution=von, installed=True,
                                              version='1', languages=[sprache])])]).event()
-    http = httpx.AsyncClient(timeout=30)
-
-    async def erkennen(ton: bytes, form: list[int]) -> str:
-        r = await http.post(url.rstrip('/') + '/inference', files={'file': ('ton.wav', _wav(ton, *form), 'audio/wav')},
-                            data={'response_format': 'json', 'language': sprache, 'temperature': '0'})
-        r.raise_for_status()
-        d = r.json()
-        if 'text' not in d:
-            raise ValueError(d.get('error') or 'keine Antwort')
-        return ' '.join(d['text'].split())
 
     async def kunde(lesen, schreiben):
         ton, form = bytearray(), [16000, 2, 1]
@@ -356,11 +345,34 @@ async def karten_erkennung(stimmen: Stimmen, port: int, url: str, sprache: str =
             pass  # Gegenseite hat aufgelegt
         finally:
             schreiben.close()
-    return await asyncio.start_server(kunde, '0.0.0.0', port, limit=2 ** 20)
+    return kunde
+
+
+async def _lauschen(kunde, port: int, hoeren):
+    """Je Verbindung entscheiden, wer zuhoert: Parakeet, wenn es gewaehlt ist und laeuft, sonst Whisper"""
+    async def verteilen(lesen, schreiben):
+        await (hoeren[1] if hoeren and hoeren[0].aktiv else kunde)(lesen, schreiben)
+    return await asyncio.start_server(verteilen, '0.0.0.0', port, limit=2 ** 20)
+
+
+async def karten_erkennung(stimmen: Stimmen, port: int, url: str, sprache: str = 'de', hoeren=None):
+    """Whisper auf der Grafikkarte: fragt whisper.cpp per HTTP."""
+    import httpx
+    http = httpx.AsyncClient(timeout=30)
+
+    async def erkennen(ton: bytes, form: list[int]) -> str:
+        r = await http.post(url.rstrip('/') + '/inference', files={'file': ('ton.wav', _wav(ton, *form), 'audio/wav')},
+                            data={'response_format': 'json', 'language': sprache, 'temperature': '0'})
+        r.raise_for_status()
+        d = r.json()
+        if 'text' not in d:
+            raise ValueError(d.get('error') or 'keine Antwort')
+        return ' '.join(d['text'].split())
+    return await _lauschen(erkennung(stimmen, erkennen, sprache), port, hoeren and (hoeren, erkennung(stimmen, hoeren.erkennen, sprache)))
 
 
 # ---------- Wyoming-Vermittler ----------
-async def vermittler(stimmen: Stimmen, port: int, ziel: str):
+async def vermittler(stimmen: Stimmen, port: int, ziel: str, hoeren=None):
     """Reicht alles an einen Wyoming-Dienst weiter (Whisper auf dem Prozessor)."""
     from wyoming.asr import Transcript
     from wyoming.audio import AudioChunk, AudioStart, AudioStop
@@ -412,4 +424,4 @@ async def vermittler(stimmen: Stimmen, port: int, ziel: str):
             await asyncio.gather(*aufgaben, return_exceptions=True)
             for s in (schreiben, z_schreiben):
                 s.close()
-    return await asyncio.start_server(kunde, '0.0.0.0', port, limit=2 ** 20)
+    return await _lauschen(kunde, port, hoeren and (hoeren, erkennung(stimmen, hoeren.erkennen)))

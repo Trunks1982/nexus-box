@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'kern'))
 import httpx
 import musterhaus as h
 import nexus_kern
-from nexus_kern import sparsam as s, verdichter
+from nexus_kern import direkt, sparsam as s, verdichter
 from nexus_kern.autokorrektur import Haus
 from nexus_kern.logik import Kern, Regeln
 
@@ -63,9 +63,140 @@ async def main():
     ok('unbekanntes Geraet bleibt unbekannt', s.richten('HassTurnOff', {'name': 'Stehlampe'}, 'Schalte die Stehlampe aus', H) == {'name': 'Stehlampe'})
     ok('Helligkeit', s.helligkeit('HassSetPosition', {'name': 'Bürolampe', 'position': 30}, H) == {'name': 'Bürolampe', 'brightness': 30} and s.helligkeit('HassSetPosition', {'name': 'Rollo Wohnzimmer', 'position': 30}, H) is None)
 
+    # Farbe, Helligkeit und Raum, die nicht im Satz stehen
+    ok('erfundene Farbe weg', s.richten('HassLightSet', {'name': 'Badlicht', 'color': 'red'}, 'Schalte das Badlicht aus', H) == {'name': 'Badlicht'})
+    ok('genannte Farbe bleibt', s.richten('HassLightSet', {'name': 'Badlicht', 'color': 'red'}, 'Mach Flurlicht und Badlicht rot', H)['color'] == 'red' and s.richten('HassLightSet', {'name': 'Badlicht', 'color': 'red'}, 'Mach das Badlicht rot an', H)['color'] == 'red')
+    ok('genannte Helligkeit bleibt', s.richten('HassLightSet', {'name': 'Badlicht', 'brightness': 40}, 'Mach das Badlicht auf 40 Prozent an', H)['brightness'] == 40)
+    ok('Raum als Name', s.richten('HassLightSet', {'name': 'Arbeitszimmer', 'color': 'white'}, 'Mach das Badlicht rot und das Licht im Arbeitszimmer an', H) == {'area': 'Arbeitszimmer', 'domain': ['light']})
+
+    # abkuerzen nur, wenn alles feststeht
+    g = lambda kurz, name, satz: s.genuegt(kurz, name, satz, H)
+    ok('genuegt: Name im Satz', g('HassTurnOff', 'Badlicht', 'Schalte das Badlicht aus') == {'name': 'Badlicht'})
+    ok('genuegt: einzige Lampe im Raum', g('HassTurnOn', 'Bürolampe', 'Licht im Arbeitszimmer an') == {'name': 'Bürolampe'})
+    ok('mehrere Lampen im Raum: weiterschreiben', g('HassTurnOff', 'Leselampe', 'Licht im Wohnzimmer aus') is None)
+    ok('Prozent aus dem Satz', g('HassLightSet', 'Bürolampe', 'Dimme das Licht im Arbeitszimmer auf 50%.') == {'name': 'Bürolampe', 'brightness': 50} and g('HassSetPosition', 'Rollo Wohnzimmer', 'Rollo Wohnzimmer auf 30 Prozent') == {'name': 'Rollo Wohnzimmer', 'position': 30})
+    ok('Farbe, zwei Zahlen, unbekannt: weiterschreiben', g('HassLightSet', 'Badlicht', 'Badlicht rot') is None and g('HassLightSet', 'Badlicht', 'Badlicht in 5 Minuten auf 50 Prozent') is None and g('HassTurnOff', 'Stehlampe', 'Stehlampe aus') is None)
+    ok('andere Werkzeuge nie', g('GetLiveContext', 'Badlicht', 'Badlicht aus') is None and g('HassSetVolume', 'Fernseher', 'Fernseher auf 20 Prozent') is None)
+    ok('nur Einzelwuensche', s.einzeln('und schalte das Licht aus.') and not any(map(s.einzeln, ('Badlicht aus und Flurlicht an', 'Alle Lichter aus', 'Ist das Badlicht aus?', 'Mach das Badlicht nicht aus'))))
+
+    # zwei Wuensche, beide erledigt
+    gut_ = lambda n: json.dumps({'data': {'success': [{'name': n, 'type': 'entity', 'id': 'light.x'}], 'failed': []}, 'error': False})
+    ZWEI, r1, r2 = 'Schalte das Badlicht aus und das Flurlicht an', ('HassTurnOff', {'name': 'Badlicht'}, gut_('Badlicht')), ('HassTurnOn', {'name': 'Flurlicht'}, gut_('Flurlicht'))
+    ok('beide bestaetigt', s.bestaetigungen(ZWEI, [r1, r2], H) == 'Badlicht ist aus. Flurlicht ist an.')
+    ok('erst einer erledigt: weiter', s.bestaetigungen(ZWEI, [r1], H) is None and s.bestaetigungen(ZWEI, [r1, r1], H) is None)
+    ok('Personen', s.personen('Wo ist Alex und Kim?', H) == ['Alex', 'Kim'] and s.personen('Wo ist Alex?', H) == [] and s.personen('Wo sind Alex und das Badlicht?', H) == [])
+
+    # Abbruch mitten in der Antwort, vollstaendige Antwort und Fehler des Modells
+    async def strom(satz, stuecke, status=200):
+        gelesen = []
+        class Strom(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for i, x in enumerate(stuecke):
+                    gelesen.append(i)
+                    yield ('data: ' + json.dumps({'choices': [{'index': 0, 'delta': x, 'finish_reason': None}], 'timings': {'cache_n': 5, 'prompt_n': 2, 'predicted_n': i + 1, 'predicted_ms': 9}}) + '\n\n').encode()
+                yield b'data: [DONE]\n\n'
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda q: httpx.Response(status, stream=Strom()))) as c:
+            r = await s.kurz_fragen(c, 'http://x/v1/chat/completions', {}, satz, H)
+        return r, len(gelesen)
+    tc = lambda t, n=None: {'tool_calls': [{'index': 0, **({'id': 'a'} if n else {}), 'function': {**({'name': n} if n else {}), 'arguments': t}}]}
+    st = [tc('{', 'intent__HassTurnOff'), tc('"name":'), tc('"Bad'), tc('licht"'), tc(',"floor":"Erst'), tc('geschoss"}')]
+    r, n = await strom('Badlicht aus', st)
+    ok('hoert nach dem Namen auf', n == 4 and json.loads(r.json()['choices'][0]['message']['tool_calls'][0]['function']['arguments']) == {'name': 'Badlicht'} and r.json()['usage'] == {'prompt_tokens': 7, 'completion_tokens': 4, 'total_tokens': 11})
+    r, n = await strom('Badlicht rot', st)
+    ok('sonst vollstaendig', n == 6 and json.loads(r.json()['choices'][0]['message']['tool_calls'][0]['function']['arguments'])['floor'] == 'Erstgeschoss')
+    r, n = await strom('Badlicht aus', [{'content': 'Hal'}, {'content': 'lo.'}])
+    ok('reiner Text', r.json()['choices'][0]['message'] == {'role': 'assistant', 'content': 'Hallo.'})
+    ok('Fehler bleibt Fehler', (await strom('Badlicht aus', st, 503))[0].status_code == 503)
+
+    # mehrere Raeume, grundlose Aufrufe, Abschluss
+    B = 'Schalte das Licht im Schlafzimmer und Badezimmer an.'
+    ok('beide Raeume', s.raeume_schalten(B, H) == ['Schlafzimmer', 'Badezimmer'] and s.raeume_schalten('Schalte Flur, Lampe und Schlafzimmer aus.', H) == ['Flur', 'Schlafzimmer'])
+    ok('nicht bei anderem', not any(s.raeume_schalten(x, H) for x in ('Licht im Schlafzimmer an', 'Licht im Flur an und im Schlafzimmer aus', 'Licht im Flur und Schlafzimmer rot an', 'Licht im Flur aus und das Rollo im Schlafzimmer', 'Ist das Licht im Flur und Schlafzimmer an?', 'Licht im Flur und Schlafzimmer auf 20 Prozent an')))
+    fehlt = s.je_raum(B, H, [], {'intent__HassTurnOn'})
+    ok('je Raum ein Aufruf', [a['area'] for _, a in fehlt] == ['Schlafzimmer', 'Badezimmer'] and s.je_raum(B, H, [(n, json.dumps(a, sort_keys=True)) for n, a in fehlt[:1]], {'intent__HassTurnOn'}) == fehlt[1:])
+    ok('verhoerter Raum', s.verstanden('Schalte das Licht im Wadezimmer an.', H) == 'Schalte das Licht im Badezimmer an.' and s.verstanden(B, H) == B)
+    ok('Spiel … ab ist nicht aus', s.richtung('Spiel Radio Beispiel ab.') is None)
+    L, IM = {'name': 'Bürolampe'}, haus('Küche', False)
+    ok('Spiel schaltet keine Lampe', s.begruendet('HassTurnOff', L, 'Spiel, Karl Beispiel.', H) is None and s.begruendet('HassTurnOff', L, 'Spiel, Karl Beispiel.', IM) is None)
+    ok('Raum von eben berichtigt', s.begruendet('HassTurnOn', L, 'Badezimmer war es.', IM) == {'area': 'Badezimmer', 'domain': ['light']} and s.begruendet('HassTurnOn', L, 'Badezimmer war es.', H) is None)
+    ok('echte Wuensche bleiben', all(s.begruendet('HassTurnOn', L, x, H) == L for x in ('Mach mal hell hier', 'Bürolampe', 'Licht an', 'Mir ist es zu dunkel')) and s.begruendet('HassTurnOn', L, 'Ja bitte', IM) == L)
+    ok('Tor und Rollo bleiben', s.begruendet('HassTurnOn', {'name': 'Garagentor'}, 'Mach die Garage auf', H) == {'name': 'Garagentor'})
+    WL_ = {'area': 'Wohnzimmer', 'domain': ['light']}
+    ok('Unbekanntes schaltet nichts anderes', s.begruendet('HassTurnOff', WL_, 'Schalte die Stehlampe aus', H) is None and s.begruendet('HassTurnOff', WL_, 'Licht im Gästezimmer aus', H) is None)
+    ok('andere Schreibweise bleibt', s.begruendet('HassTurnOff', {'name': 'Deckenlampe Wohnzimmer'}, 'Deckenlicht aus', H) and s.begruendet('HassTurnOff', L, 'Bürolicht aus', H))
+    G = haus(); G.gelernt = True
+    ok('Gelerntes bleibt', s.begruendet('HassTurnOff', WL_, 'Schalte die Stehlampe aus', G) == WL_)
+    ok('stumm nur auf Wunsch', s.begruendet('HassMediaPlayerMute', {'name': 'x'}, 'Spiel Radio Beispiel ab.', H) is None and s.begruendet('HassMediaPlayerMute', {'name': 'x'}, 'Mach das Radio stumm', H))
+    ok('Vorname anders geschrieben', s.personen('Wo ist Alex und Kimm?', H) == ['Alex', 'Kim'] and s.personen('Wo ist Alex und Sebastian?', H) == [])
+    such = json.dumps({'data': {'results': [{'title': 'Radio Beispiel', 'media_content_id': 'radiobrowser://radio/1'}]}})
+    ok('Musik laeuft', s.fazit([('play_media', {'media_content_id': 'radiobrowser://radio/1'}, '{"data": {"success": true}}')], H, [such]) == 'Radio Beispiel läuft.')
+    ok('nur Gelungenes sagen', s.fazit([r1, ('HassTurnOn', {'name': 'x'}, '{"error": "MatchFailedError"}')], H, []) == 'Badlicht ist aus.' and s.fazit([], H, []) == '')
+    ok('Werkzeug als Text', bool(s.KAPUTT.search('<tool_call> <function=x>')) and not s.KAPUTT.search('Es sind 5 < 6 Grad.'))
+
+    # selbst verstehen, ohne Modell
+    P = lambda satz, haus_=H: direkt.plan(satz, haus_)
+    AN_, AUS_, W = 'HassTurnOn', 'HassTurnOff', {'area': 'Wohnzimmer', 'domain': ['light']}
+    for satz, soll in {'Schalte das Licht im Arbeitszimmer an.': [(AN_, {'name': 'Bürolampe'})], 'Badlicht aus': [(AUS_, {'name': 'Badlicht'})], 'Mach bitte das Licht im Wohnzimmer aus': [(AUS_, W)],
+                       'Dimme das Licht im Arbeitszimmer auf 50%.': [('HassLightSet', {'name': 'Bürolampe', 'brightness': 50})], 'Leselampe auf 30 Prozent': [('HassLightSet', {'name': 'Leselampe', 'brightness': 30})],
+                       'Badlicht und Flurlicht aus': [(AUS_, {'name': 'Badlicht'}), (AUS_, {'name': 'Flurlicht'})], 'Mach das Licht im Wohnzimmer aus und das in der Küche an': [(AUS_, W), (AN_, {'area': 'Küche', 'domain': ['light']})],
+                       'Mach im Wohnzimmer alle Lichter aus': [(AUS_, W)], 'Ventilator ausschalten': [(AUS_, {'name': 'Ventilator'})], 'Schalte das Licht aus': [(AUS_, {'area': 'Küche', 'domain': ['light']})]}.items():
+        ok(f'versteht „{satz}“ {P(satz)}', P(satz) == soll)
+    for satz in ('Mach das Garagentor zu', 'Haustür aufschließen', 'Rollo im Wohnzimmer zu', 'Ist das Badlicht aus?', 'Mach das Badlicht nicht aus', 'Badlicht in 5 Minuten aus', 'Badlicht aus, wenn ich gehe', 'Stehlampe aus',
+                 'Badlicht rot', 'Spiel Musik im Badezimmer an', 'Fernseher aus', 'Alles aus', 'Heizung im Badezimmer aus', 'Licht im Flur aus und das Rollo im Schlafzimmer zu', 'Badlicht an aus', 'Mach alle Lichter außer Badlicht aus',
+                 'Badlicht auf 500 Prozent', 'Erinnere mich, das Badlicht auszuschalten', 'Badezimmer war es.', 'Licht im Keller aus', 'Mach das Badlicht heller', 'Badlicht für 10 Minuten an', 'Das Licht im Badezimmer war heute lange an'):
+        ok(f'ueberlaesst dem Modell „{satz}“ {P(satz)}', P(satz) == [])
+    Z = haus(); next(g for g in Z.geraete if g.name == 'Leselampe').aliase += ['Wohnzimmer', 'S Zimmer Lampe']
+    ok('Lampe heisst wie der Raum', P('Licht im Wohnzimmer aus', Z) == [(AUS_, W)] and P('Leselampe aus', Z) == [(AUS_, {'name': 'Leselampe'})] and s.genuegt(AUS_, 'Leselampe', 'Licht im Wohnzimmer aus', Z) is None)
+    next(g for g in Z.geraete if g.name == 'Fernseher').aliase += ['im Arbeitszimmer']
+    ok('Lautsprecher heisst „im Raum“', P('im Arbeitszimmer an.', Z) == [(AN_, {'name': 'Bürolampe'})] and direkt.musik_suche('Spiel Karl im Arbeitszimmer', Z) == 'Karl')
+    ok('verhoert trotz „S Zimmer“', s.verstanden('Licht im Wadezimmer an', Z) == 'Licht im Badezimmer an' and s.verstanden('Licht im Gästezimmer an', Z) == 'Licht im Gästezimmer an')
+    ok('nur Raum und Tunwort', P('im Arbeitszimmer an.') == [(AN_, {'name': 'Bürolampe'})] and P(s.verstanden('Nicht im Arbeitszimmer an.', H)) == [(AN_, {'name': 'Bürolampe'})] and s.verstanden('Mach das Licht nicht an', H) == 'Mach das Licht nicht an')
+    B_ = haus(allein=False); eben = lambda ok_, *a: [{'role': 'user', 'content': 'x'}, {'role': 'assistant', 'tool_calls': [{'id': '1', 'function': {'name': 'intent__' + a[0], 'arguments': json.dumps(a[1])}}]}, {'role': 'tool', 'tool_call_id': '1', 'content': gut_('x') if ok_ else '{"error": "MatchFailedError"}'}]
+    B_.zuletzt = direkt.zuletzt(eben(True, AN_, {'name': 'Bürolampe', 'area': 'Arbeitszimmer'}))
+    ok('es wieder aus', P('Schalte es wieder aus.', B_) == [(AUS_, {'name': 'Bürolampe'})] and P('Schalte das Licht wieder aus', B_) == [(AUS_, {'name': 'Bürolampe'})] and P('Schalte es wieder aus.', H) == [] and P('Mach es wieder warm', B_) == [])
+    ok('Bezug nur auf Gelungenes und Lampen', direkt.zuletzt(eben(False, AN_, {'name': 'Bürolampe'})) == [] and direkt.zuletzt(eben(True, 'HassMediaPause', {'name': 'Fernseher'})) == [])
+    ok('„Nicht wieder aus“ war „Licht wieder aus“', P(s.verstanden('Nicht wieder aus.', B_), B_) == [(AUS_, {'name': 'Bürolampe'})] and s.verstanden('Mach das bitte nicht wieder aus', B_) == 'Mach das bitte nicht wieder aus')
+    B_.zuletzt = [{'name': 'Garagentor'}]; ok('Tor nie ueber „es“', P('Mach es wieder aus', B_) == [])
+    lern = lambda *x: {'aufrufe': [{'name': 'intent__' + n, 'args': a} for n, a in x]}
+    ok('Gelerntes gleich oder halb: Satz zaehlt', direkt.gelerntes_passt(lern((AUS_, {'name': 'Leselampe', 'area': 'Wohnzimmer'})), [(AUS_, W)], H) and not direkt.gelerntes_passt(lern((AUS_, {'name': 'Badlicht'})), [(AUS_, W)], H))
+    ok('halb Gelerntes gilt nicht', direkt.gelerntes_halb(lern((AN_, {})), 'Badlicht rot und Flurlicht an') and not direkt.gelerntes_halb(lern((AN_, {})), 'Badlicht an'))
+    M = lambda x: direkt.musik_suche(x, H)
+    for satz, soll in {'Spiel Radio Beispiel im Badezimmer ab.': 'Radio Beispiel', 'Schalterradio Beispiel im Badezimmer an.': 'Radio Beispiel', 'Spiele State of Dance 1304 im Badezimmer ab.': 'State of Dance 1304', 'Spiel State of Dance 1304 im Bahnzimmer.': 'State of Dance 1304',
+                       'Spiel, Karl Beispiel.': 'Karl Beispiel', 'Spiel Musik': '', 'Spiel was von Karl': '', 'Spiel das neueste Album von Karl': '', 'Spiel Radio': '', 'Schalte das Radio an': '', 'Schalte das Licht an': '',
+                       'Spiel Karl und mach das Licht aus': '', 'Spielt gerade Musik?': '', 'Spiel Karl auf dem Fernseher': ''}.items():
+        ok(f'Musik „{satz}“ {M(satz)!r}', M(satz) == soll)
+    N = lambda t, q: direkt.musik_nummer('Gefunden:\n' + t, q)
+    ok('eindeutiger Treffer', N('Nummer 1 | Radiosender | Radio Beispiel', 'Radio Beispiel') == 1 and N('Nummer 1 | Album | State of Dance Episode 1304', 'Estate of Dance 1304') == 1)
+    ok('sonst entscheidet das Modell', N('Nummer 1 | Titel | Anderes Lied', 'Karl') is None and N('Nummer 1 | Album | State of Dance 1303', 'State of Dance 1304') is None and N('Nichts Passendes gefunden.', 'Karl') is None)
+    z = lambda name, typ, wert, **a: json.dumps({'data': {'result': 'Live Context: x\n' + json.dumps([{'names': name, 'domain': typ, 'state': wert, 'attributes': a}])}, 'error': False})
+    ok('Warmwasser', direkt.antwort('Wie ist die Warmwassertemperatur?', [({'name': 'Warmwassertemperatur'}, z('Warmwassertemperatur', 'sensor', '45.1', device_class='temperature', unit_of_measurement='°C'))]) == 'Die Warmwassertemperatur beträgt 45,1 Grad.')
+    ok('im Gespraech ist „das Licht“ unklar', P('Schalte das Licht aus', IM) == [])
+    t1, t2 = [({'area': r_, 'domain': ['sensor']}, z('Fühler', 'sensor', w, device_class='temperature', unit_of_measurement='°C')) for r_, w in (('Schlafzimmer', '21.08'), ('Badezimmer', '20.0'))]
+    p1, p2 = ({'name': 'Alex'}, z('Alex', 'person', 'home')), ({'name': 'Kim'}, z('Kim', 'person', 'not_home'))
+    ok('Temperatur', direkt.antwort('Temperatur im Schlafzimmer.', [t1]) == 'Im Schlafzimmer sind es 21,1 Grad.' and direkt.antwort('Wie warm ist es im Schlafzimmer und Badezimmer?', [t1, t2]) == 'Im Schlafzimmer sind es 21,1 Grad und im Badezimmer 20 Grad.')
+    ok('Personen daheim', direkt.antwort('Wo ist Alex?', [p1]) == 'Alex ist zu Hause.' and direkt.antwort('Wo ist Alex und Kim?', [p1, p2]) is None)
+    ok('Bewertung macht das Modell', direkt.antwort('Ist es im Schlafzimmer wärmer als im Badezimmer?', [t1, t2]) is None and direkt.antwort('Ist es im Schlafzimmer zu warm?', [t1]) is None)
+    ok('kaputter Fuehler', direkt.antwort('Temperatur im Schlafzimmer', [({'area': 'Schlafzimmer'}, z('F', 'sensor', 'unavailable', device_class='temperature', unit_of_measurement='°C'))]) is None)
+
+    # ein ganz anderes Haus: Allerweltsnamen, Personen im Raumnamen, doppelte Namen, englische Namen
+    from nexus_kern.autokorrektur import Geraet as G
+    F = Haus(); F.raum, F.allein, F.zuletzt = 'Hobbyraum', True, []
+    F.geraete = [G(n, al, t, b) for n, al, t, b in (('Licht', [], 'light', 'Stube'), ('Hue Go', ['Leuchtkugel'], 'light', 'Stube'), ('Lampe 1', [], 'light', 'Hobbyraum'), ('Lampe 2', [], 'light', 'Hobbyraum'), ('Pendel', [], 'light', 'Flur OG'),
+                 ('Strahler', [], 'light', 'Flur EG'), ('Spots', [], 'light', 'Küche'), ('Spots', [], 'light', 'Bad'), ('Nachtlicht Mia', [], 'light', 'Kinderzimmer Mia'), ('Nachtlicht Ben', [], 'light', 'Kinderzimmer Ben'), ('Kaffee', ['Kaffeemaschine'], 'switch', 'Küche'),
+                 ('Mia', [], 'person', ''), ('Ben', [], 'person', ''), ('Kitchen Light', [], 'light', 'Kitchen'), ('Tor', [], 'cover', 'Garage'), ('Licht Garage', ['Garagenlicht'], 'light', 'Garage'), ('Aquarium', [], 'switch', 'Stube'))]
+    F.bereiche = sorted({x.bereich for x in F.geraete if x.bereich})
+    raum_ = lambda b: {'area': b, 'domain': ['light']}
+    for satz, soll in {'Licht aus': [(AUS_, raum_('Hobbyraum'))], 'Licht in der Stube aus': [(AUS_, raum_('Stube'))], 'Licht im Hobbyraum an': [(AN_, raum_('Hobbyraum'))], 'Lampe 2 auf 40 Prozent': [('HassLightSet', {'name': 'Lampe 2', 'brightness': 40})],
+                       'Licht im Flur OG an': [(AN_, {'name': 'Pendel'})], 'Licht im Flur an': [], 'Spots an': [], 'Licht im Bad aus': [(AUS_, raum_('Bad'))], 'Licht im Kinderzimmer aus': [], 'Licht im Kinderzimmer Mia aus': [(AUS_, {'name': 'Nachtlicht Mia'})],
+                       'Nachtlicht Ben an': [(AN_, {'name': 'Nachtlicht Ben'})], 'Kaffeemaschine an': [(AN_, {'name': 'Kaffee'})], 'Kitchen Light an': [(AN_, {'name': 'Kitchen Light'})], 'Licht in der Garage aus': [(AUS_, {'name': 'Licht Garage'})],
+                       'Leuchtkugel aus': [(AUS_, {'name': 'Hue Go'})], 'Licht im Bad an und Aquarium aus': [(AN_, raum_('Bad')), (AUS_, {'name': 'Aquarium'})], 'Tor zu': [], 'Mach überall das Licht aus': [], 'Licht im Garten an': [], 'Mia aus': []}.items():
+        ok(f'fremdes Haus „{satz}“ {P(satz, F)}', P(satz, F) == soll)
+    ok('fremdes Haus, Personen', s.personen('Wo ist Mia und Benn?', F) == ['Mia', 'Ben'] and direkt.musik_suche('Spiel Benjamin Blümchen in der Stube ab', F) == 'Benjamin Blümchen')
+
     # ganzer Ablauf: dieselben Antworten des Modells, einmal mit und einmal ohne die Regeln
     async def ablauf(an):
         k = Kern(Regeln.laden(WURZEL / 'kern/regeln.yaml'), 'http://x'); k.sparsam = an
+        k.selbst_verstanden = lambda *_: []  # hier geht es um die Antworten des Modells
         gesendet = []
         def ruf(werkzeug, **a): return {'content': None, 'tool_calls': [{'id': f'c{len(gesendet)}', 'type': 'function', 'function': {'name': 'intent__' + werkzeug, 'arguments': json.dumps(a)}}]}
         folge = [lambda: ruf('HassTurnOff', name='Badlicht', area='Badezimmer', floor='Erstgeschoss', domain=['light']), lambda: ruf('HassTurnOff', name='Badlicht'), lambda: ruf('HassTurnOn', name='Badlicht'), lambda: {'content': 'Fertig.'}]
@@ -74,6 +205,8 @@ async def main():
                 gesendet.append(json)
                 return httpx.Response(200, json={'choices': [{'message': (folge.pop(0) if folge else (lambda: {'content': 'Fertig.'}))()}]}, request=httpx.Request('POST', url))
         k.http = M()
+        async def ganz(http, url, anfrage, satz, haus): return await http.post(url, json=anfrage)  # hier zaehlt der Ablauf, das Abkuerzen ist oben geprueft
+        s.kurz_fragen, vorher = ganz, s.kurz_fragen
         m, getan = [{'role': 'system', 'content': h.system_text('Badezimmer')}, {'role': 'user', 'content': 'Schalte das Badlicht wieder aus'}], []
         for _ in range(6):
             a = (await k.verarbeiten({'messages': m, 'tools': h.TOOLS}))['choices'][0]['message']
@@ -82,10 +215,56 @@ async def main():
             for t in a['tool_calls']:
                 e, g = h.ausfuehren(t['function']['name'], json.loads(t['function']['arguments'])); getan += [x[0] for x in g]
                 m.append({'role': 'tool', 'tool_call_id': t['id'], 'content': e})
+        s.kurz_fragen = vorher
         return getan, len(gesendet), a.get('content')
     ok('Prozessor: einmal schalten, sofort bestaetigen', await ablauf(True) == (['HassTurnOff'], 1, 'Badlicht ist aus.'))
     mit_karte = await ablauf(False)
     ok('mit Grafikkarte unveraendert', mit_karte[0] == ['HassTurnOff', 'HassTurnOn'] and mit_karte[1] >= 4)
+    async def gang(satz, folge, davor=()):
+        """Antworten des Modells vorgeben und Home Assistant nachspielen -> (geschaltet, Zahl der Modellaufrufe, Antwort)"""
+        k = Kern(Regeln.laden(WURZEL / 'kern/regeln.yaml'), 'http://x'); k.sparsam = True
+        n, folge = [0], list(folge)
+        async def modell(http, url, anfrage, *_):
+            n[0] += 1
+            x = folge.pop(0) if folge else 'Fertig.'
+            m = {'content': x} if isinstance(x, str) else {'content': None, 'tool_calls': [{'id': f'c{n[0]}_{i}', 'type': 'function', 'function': {'name': 'intent__' + w, 'arguments': json.dumps(a)}} for i, (w, a) in enumerate(x)]}
+            return httpx.Response(200, json={'choices': [{'message': m}]}, request=httpx.Request('POST', url))
+        class M:
+            async def post(self, url, json=None): return await modell(self, url, json)
+        k.http, alt, s.kurz_fragen = M(), s.kurz_fragen, modell
+        m, getan = [{'role': 'system', 'content': h.system_text('Badezimmer')}, *davor, {'role': 'user', 'content': satz}], []
+        for _ in range(6):
+            a = (await k.verarbeiten({'messages': m, 'tools': h.TOOLS}))['choices'][0]['message']
+            if not a.get('tool_calls'): break
+            m.append(a)
+            for t in a['tool_calls']:
+                e, g = h.ausfuehren(t['function']['name'], json.loads(t['function']['arguments'])); getan += [(x[0], x[1]) for x in g]
+                m.append({'role': 'tool', 'tool_call_id': t['id'], 'content': e})
+        s.kurz_fragen = alt
+        return getan, n[0], a.get('content')
+    g = await gang('Schalte das Licht ins Schlafzimmer und Wadezimmer an.', [[('HassTurnOn', {'name': 'Schlafzimmerlampe'})]])
+    ok(f'zwei Raeume in einem Schritt {g}', g[:2] == ([('HassTurnOn', 'Schlafzimmerlampe'), ('HassTurnOn', 'Badlicht')], 0) and 'Schlafzimmer' in g[2] and 'Bad' in g[2])
+    g = await gang('Schalte bitte Badlicht und Bürolampe aus', [[('HassTurnOff', {'name': 'Badlicht'}), ('HassTurnOff', {'name': 'Bürolampe'})], [('HassTurnOff', {'name': 'Bürolampe'})]])
+    ok(f'nach Erfolg nie „nicht geklappt“ {g}', len(g[0]) == 2 and 'nicht geklappt' not in g[2] and 'Badlicht ist aus' in g[2])
+    g = await gang('Spiel, Karl Beispiel.', [[('HassTurnOff', {'name': 'Bürolampe'})], 'Das habe ich nicht verstanden.'], [{'role': 'user', 'content': 'Bürolampe aus'}, {'role': 'assistant', 'content': 'Bürolampe ist aus.'}])
+    ok(f'Musikwunsch laesst Lampen in Ruhe {g}', g[0] == [])
+    g = await gang('Schalte das Badlicht aus', ['<tool_call><function=x></function></tool_call>'])
+    ok(f'Werkzeugtext wird nie gesprochen {g}', '<' not in g[2])
+    g = await gang('Mach das Licht im Arbeitszimmer an', [])
+    ok(f'ganz ohne Modell {g}', g == ([('HassTurnOn', 'Bürolampe')], 0, 'Bürolampe ist an.'))
+    # Musik: suchen, eindeutigen Treffer spielen, bestaetigen, alles ohne Modell
+    k = Kern(Regeln.laden(WURZEL / 'kern/regeln.yaml'), 'http://x'); k.sparsam = True
+    async def nie(*a, **w): raise AssertionError('Modell gefragt')
+    k._llm, S_ = nie, {'type': 'string'}
+    MT = h.TOOLS + [h._t('media_player__search_media', 'x', {'search_query': S_, 'player_area': S_}, ['search_query']), h._t('media_player__play_media', 'x', {'media_content_id': S_, 'media_content_type': S_, 'player_area': S_}, ['media_content_id', 'media_content_type'])]
+    m, schritte = [{'role': 'system', 'content': h.system_text('Badezimmer')}, {'role': 'user', 'content': 'Spiel Radio Beispiel im Badezimmer ab.'}], []
+    treffer = {'data': {'results': [{'title': 'Radio Beispiel', 'media_class': 'music', 'media_content_id': 'radiobrowser://radio/1', 'media_content_type': 'music', 'can_play': True}]}, 'error': False}
+    for _ in range(4):
+        a = (await k.verarbeiten({'messages': m, 'tools': MT}))['choices'][0]['message']
+        if not a.get('tool_calls'): break
+        f = a['tool_calls'][0]; schritte.append((f['function']['name'].split('__')[-1], json.loads(f['function']['arguments'])))
+        m += [a, {'role': 'tool', 'tool_call_id': f['id'], 'content': json.dumps(treffer if len(schritte) == 1 else {'data': {'success': True}, 'error': False})}]
+    ok(f'Musik ohne Modell {schritte} {a}', [x[0] for x in schritte] == ['search_media', 'play_media'] and all(x[1]['player_area'] == 'Badezimmer' for x in schritte) and schritte[1][1]['media_content_id'] == 'radiobrowser://radio/1' and a['content'] == 'Radio Beispiel läuft.')
     print(f'Sparsam: {gut}/{alle} richtig')
     sys.exit(gut != alle)
 asyncio.run(main())

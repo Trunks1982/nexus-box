@@ -26,7 +26,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from . import musik, neuheiten, protokoll, sparsam, suche, verdichter, wahrheit
+from . import direkt, musik, neuheiten, protokoll, sparsam, suche, verdichter, wahrheit
 from .bestaetigung import bestaetigung
 from .einstellungen import Einstellungen, gruppe
 from .protokoll import HAUPT
@@ -366,6 +366,8 @@ class Kern:
                 continue
             if kurz(name) == musik.SUCHEN and neuheiten.NAME in erlaubt and (als := musik.als_neuheit(args)):
                 name, args = neuheiten.NAME, als
+            if self.sparsam and name == neuheiten.NAME and not re.search(r'\b(neu|aktuell|letzt|jüngst|frisch)', satz, re.I) and (such := next((e for e in erlaubt if kurz(e) == musik.SUCHEN), None)):
+                name, args = such, {'search_query': direkt.musik_suche(satz, haus) or str(args.get('interpret') or ''), 'player_area': args.get('player_area')}  # nach dem Neuesten hat niemand gefragt
             if name not in erlaubt:
                 LOG.info('Waechter: unbekanntes Werkzeug %s verworfen', name)
                 continue
@@ -393,6 +395,9 @@ class Kern:
                 args = sparsam.angaben(args, satz, haus)
                 if haus is not None:
                     args = sparsam.raum_pruefen(kurz(name), args, satz, haus)
+                    if (args := sparsam.begruendet(kurz(name), args, satz, haus)) is None:
+                        LOG.info('Sparsam: %s passt nicht zum Satz, verworfen', name)
+                        continue
             if self.sparsam and any(s['function'] == {'name': name, 'arguments': json.dumps(args, ensure_ascii=False)} for s in sauber):
                 continue  # nach dem Richten zweimal dasselbe
             if (name, json.dumps(args, sort_keys=True)) in vorher:
@@ -429,6 +434,18 @@ class Kern:
                 return ziel
         return name
 
+    def selbst_verstanden(self, satz: str, haus, erlaubt: set[str]) -> list[dict]:
+        """Ohne Grafikkarte: klare Befehle ohne Modell. Hat die Box zu diesem Satz etwas gelernt, entscheidet das Modell damit."""
+        voll = {kurz(n): n for n in erlaubt}
+        if voll.get(musik.SUCHEN) and voll.get(musik.SPIELEN) and (name := direkt.musik_suche(satz, haus)):
+            return self.waechter([self._aufruf(voll[musik.SUCHEN], {'search_query': name})], satz, erlaubt, [], {}, haus)
+        schritte = direkt.plan(satz, haus)
+        if not schritte or any(n not in voll for n, _ in schritte):
+            return []
+        if self.lernen and self.e.werte['lernen'] and (e := self.lernen.finden(satz, getattr(haus, 'raum', ''), haus, erlaubt)) and not direkt.gelerntes_passt(e, schritte, haus):
+            return []
+        return [dict(self._aufruf(voll[n], a), id=f'direkt_{i}') for i, (n, a) in enumerate(schritte)]
+
     def schon_erledigt(self, runde: list[dict], satz: str, haus) -> str | None:
         """Hat Home Assistant die Schaltung dieser Runde bestaetigt? -> kurzer Satz"""
         if not self.e.werte['bestaetigung'] or not runde:
@@ -446,6 +463,13 @@ class Kern:
                     return None
         if self.sparsam:  # ein misslungener Versuch davor zaehlt nicht: Es ist erledigt, also nicht weitermachen
             satz, rufe = sparsam.ohne_fuellwort(satz), [r for r in rufe if not wahrheit.fehlgeschlagen(r[2])]
+            if rufe and (rufe[-1][0] == musik.SPIELEN and sparsam.einzeln(satz)
+                         or (raeume := sparsam.raeume_schalten(satz, haus)) and {a.get('area') for _, a, _ in rufe} >= set(raeume)):
+                return sparsam.fazit([r for r in rufe if r[0] != musik.SUCHEN], haus, list(erg.values())) or None
+            if direkt.erledigt(satz, rufe, haus):
+                return sparsam.fazit(rufe, haus, []) or None
+            if len(rufe) > 1:
+                return sparsam.bestaetigungen(satz, rufe, haus)
         return bestaetigung(satz, rufe, haus)
 
     # ---------- Zustaende, die schon da sind ----------
@@ -457,7 +481,11 @@ class Kern:
         haus.raum = _raum(system) or haus.raum
         davor = next((_text(m.get('content')) for m in reversed(msgs[:letzter_user]) if m['role'] == 'user'), '')
         try:
-            funde = self.zuhause.nachsehen(satz, haus, davor)
+            if self.sparsam and (wer := sparsam.personen(satz, haus)):
+                einzeln = [self.zuhause.nachsehen(f'Wo ist {x}?', haus) for x in wer]
+                funde = [f for e in einzeln for f in e] if all(einzeln) else []
+            else:
+                funde = self.zuhause.nachsehen(satz, haus, davor)
         except Exception as e:  # noqa: BLE001 - dann eben wie bisher ueber Home Assistant
             LOG.warning('Live-Zustaende nicht nutzbar: %r', e)
             return []
@@ -582,10 +610,10 @@ class Kern:
         return erg
 
     # ---------- Hauptablauf ----------
-    async def _llm(self, wofuer: str, anfrage: dict) -> httpx.Response:
-        """Das Sprachmodell fragen und die Zeit fuer die Seite „Protokoll“ notieren."""
-        t = time.time()
-        r = await self.http.post(self.llm_url + '/v1/chat/completions', json=anfrage)
+    async def _llm(self, wofuer: str, anfrage: dict, kuerzen: tuple | None = None) -> httpx.Response:
+        """Das Sprachmodell fragen und die Zeit fuer die Seite „Protokoll“ notieren. kuerzen: (Satz, Haus), siehe sparsam.kurz_fragen"""
+        t, ziel = time.time(), self.llm_url + '/v1/chat/completions'
+        r = await sparsam.kurz_fragen(self.http, ziel, anfrage, *kuerzen) if kuerzen else await self.http.post(ziel, json=anfrage)
         protokoll.modellruf(wofuer, time.time() - t, r.json() if r.status_code < 400 else None)
         return r
 
@@ -632,6 +660,15 @@ class Kern:
         if gehoert and gehoert['anlernen']:  # Anlernen: nichts ausfuehren, nur bestaetigen
             return self._antwort(gehoert['anlernen'], [], t0)
 
+        if self.sparsam and haus is not None and (richtig := sparsam.verstanden(satz, haus)) != satz:
+            LOG.info('Sparsam: Raum war verhoert')
+            satz = richtig
+            msgs[letzter_user] = {'role': 'user', 'content': satz}
+        if self.sparsam and haus is not None and (ort := _raum(roh_system)):
+            haus.raum, haus.allein = ort, sum(m['role'] == 'user' for m in msgs) == 1
+        if self.sparsam and haus is not None:
+            haus.zuletzt = direkt.zuletzt(msgs[:letzter_user])
+
         # bisherige Aufrufe dieser Runde
         vorher = []
         for m in msgs[letzter_user + 1:]:
@@ -654,14 +691,20 @@ class Kern:
             protokoll.notiz('Schnelle Bestätigung, ohne Modell')
             self.letzte = time.time()
             LOG.debug('Satz: %s | Antwort: %s', satz, kurz_gesagt)
-            if self.lernen and self.e.werte['lernen']:
+            if self.lernen and self.e.werte['lernen'] and not (self.sparsam and direkt.plan(satz, haus)):  # was die Box selbst versteht, muss sie nicht lernen
                 self._auswerten(satz, _raum(roh_system), body['messages'][letzter_roh + 1:], haus, kurz_gesagt)
             return self._antwort(kurz_gesagt, [], t0)
 
-        direkt = self.schnellweg(msgs, letzter_user, satz, pflicht)
-        if direkt:
+        sofort = self.schnellweg(msgs, letzter_user, satz, pflicht)
+        if sofort:
             protokoll.notiz('Antwort auf Rückfrage, ohne Modell')
-            return self._antwort('', [direkt], t0)
+            return self._antwort('', [sofort], t0)
+        if self.sparsam and not vorher and (rufe := self.selbst_verstanden(satz, haus, {t.get('function', t)['name'] for t in tools})):
+            LOG.info('Selbst verstanden: %s', [t['function']['name'] for t in rufe])
+            protokoll.notiz('Selbst verstanden, ohne Modell')
+            self.letzte = time.time()
+            self.merken(roh_system, roh_tools)
+            return self._antwort('', rufe, t0)
 
         dies = musik.genau_dies(msgs, letzter_user + 1, self.neu_gesucht)
         spielen = next((n for n in (t.get('function', t)['name'] for t in tools) if kurz(n) == musik.SPIELEN), None)
@@ -676,6 +719,10 @@ class Kern:
             return self._antwort('', [self._aufruf(*erneut)], t0)
 
         bereit = self.bereitlegen(msgs, letzter_user, satz, haus, roh_system, tools) if self.zuhause and not vorher else []
+        if bereit and self.sparsam and (text := direkt.antwort(satz, [(json.loads(tc['function']['arguments']), m['content']) for tc, m in zip(bereit[0]['tool_calls'], bereit[1:])])):
+            protokoll.notiz('Selbst beantwortet, ohne Modell')
+            self.letzte = time.time()
+            return self._antwort(text, [], t0)
         if bereit:  # wie eine schon erledigte Abfrage, damit alle Pruefungen gegen Erfundenes weiter gelten
             msgs, body = msgs + bereit, dict(body, messages=body['messages'] + bereit)
             vorher = [(tc['function']['name'], tc['function']['arguments']) for tc in bereit[0]['tool_calls']]
@@ -702,6 +749,9 @@ class Kern:
                     zusatz.append(f'Sprachgerät steht in: {ort}')
         if self.lernen and self.e.werte['lernen']:
             erfahrung = self.lernen.finden(satz, ort, haus, erlaubt)
+            if self.sparsam and erfahrung and direkt.gelerntes_halb(erfahrung, satz):
+                erfahrung = None
+            haus.gelernt = bool(erfahrung)
             if erfahrung:
                 zusatz.append(self.lernen.hinweis(erfahrung))
                 if not vorher:
@@ -719,6 +769,11 @@ class Kern:
         doppelt = musik.zweideutig(msgs)
         msgs, haus.musik = musik.verdichten(msgs, max(i for i, m in enumerate(msgs) if m['role'] == 'user'), haus,
                                             await self.senderfrage(satz, doppelt) if doppelt else None)
+        if self.sparsam and haus.musik and vorher and kurz(vorher[-1][0]) == musik.SUCHEN and not any(kurz(n) == musik.SPIELEN for n, _ in vorher) and direkt.musik_suche(satz, haus):
+            nr = direkt.musik_nummer(_text(msgs[-1].get('content')), str(json.loads(vorher[-1][1]).get('search_query') or ''))
+            if nr and spielen and (tcs := self.waechter([self._aufruf(spielen, {'nummer': nr})], satz, erlaubt, vorher, pflicht, haus)):
+                protokoll.notiz('Eindeutiger Treffer, ohne Modell')
+                return self._antwort('', tcs, t0)
         if self.r.ergebnisse_verdichten:
             msgs = verdichter.ergebnisse(msgs)
         if heil:
@@ -731,7 +786,7 @@ class Kern:
             anfrage['tools'] = gewaehlt
             if len(vorher) >= self.max_runden:
                 anfrage['tool_choice'] = 'none'
-        r = await self._llm(HAUPT, anfrage)
+        r = await self._llm(HAUPT, anfrage, (satz, haus) if self.sparsam and gewaehlt and haus is not None and (sparsam.einzeln(satz) or sparsam.raeume_schalten(satz, haus)) else None)
         if r.status_code >= 400:
             LOG.error('Modell-Server %s: %s', r.status_code, r.text[:600])
         r.raise_for_status()
@@ -740,6 +795,10 @@ class Kern:
         m = roh['choices'][0]['message']
         tcs = self.waechter(m.get('tool_calls') or [], satz, erlaubt, vorher, pflicht, haus)
         text = saeubern(m.get('content') or '', self.e.max_saetze)
+        if self.sparsam and sparsam.KAPUTT.search(m.get('content') or ''):
+            text = ''  # Werkzeugaufruf als Text geschrieben, das liest niemand vor
+        if self.sparsam and any(kurz(t['function']['name']) not in LESEN for t in tcs) and (fehlt := sparsam.je_raum(satz, haus, vorher, erlaubt)) is not None:
+            tcs = [dict(self._aufruf(*x), id=f'raum_{len(vorher)}_{i}') for i, x in enumerate(fehlt)]
         ergebnisse = [_text(x.get('content')) for x in body['messages'][letzter_roh + 1:] if x['role'] == 'tool']
         geschaltet = any(kurz(n) not in LESEN and not wahrheit.liest_nur(kurz(n), n) for n, _ in vorher)
         darf_nachsehen = bool(gewaehlt) and len(vorher) < self.max_runden
@@ -848,7 +907,12 @@ class Kern:
                     and not re.search(r'\b(ich|mich|mir|mein\w*|wir|uns\w*|du|dich|dir|dein\w*|hier)\b', satz, re.I))):
             tcs = [self._aufruf(suche.NAME, {'suchbegriff': satz})]
         if not tcs and not text:
-            if m.get('tool_calls'):  # alles weggefiltert (z. B. Wiederholung) -> ohne Werkzeuge antworten lassen
+            if self.sparsam:  # sagen, was wirklich geklappt hat, statt das Modell noch einmal zu fragen
+                rufe = {tc['id']: tc['function'] for x in body['messages'][letzter_roh + 1:] for tc in x.get('tool_calls') or []}
+                fertig = [(kurz(rufe[x['tool_call_id']]['name']), json.loads(rufe[x['tool_call_id']].get('arguments') or '{}'), _text(x.get('content')))
+                          for x in body['messages'][letzter_roh + 1:] if x['role'] == 'tool' and x.get('tool_call_id') in rufe]
+                text = sparsam.fazit(fertig, haus, ergebnisse)
+            if not text and m.get('tool_calls'):  # alles weggefiltert (z. B. Wiederholung) -> ohne Werkzeuge antworten lassen
                 if self.sparsam:  # Werkzeuge stehen lassen, sonst liest das Modell alles neu ein
                     anfrage['tool_choice'] = 'none'
                 else:
@@ -856,7 +920,7 @@ class Kern:
                     anfrage.pop('tool_choice', None)
                 r = await self._llm('Ohne Werkzeuge antworten', anfrage)
                 text = r.json()['choices'][0]['message'].get('content') or ''
-                text = '' if self.sparsam and re.search(r'<(tool_call|function)', text) else saeubern(text, self.e.max_saetze)
+                text = '' if self.sparsam and sparsam.KAPUTT.search(text) else saeubern(text, self.e.max_saetze)
             text = text or 'Das hat leider nicht geklappt.'
         if not tcs:
             text = await self.belegen(anfrage, satz, text, ergebnisse, haus, geschaltet)
@@ -864,7 +928,7 @@ class Kern:
             for ort, stand in re.findall(r'aufenthaltsort: \W*([^,(\n]+)[^(\n]*\(zuletzt gemeldet\s+([^)]+?)\)', ' '.join(ergebnisse).replace('\\n', '\n')):
                 if ort.strip() in text and not (set(re.findall(r'\d\d:\d\d', stand)) & set(re.findall(r'\d\d:\d\d', text))):
                     text = f'{text.rstrip()} Das wurde zuletzt {stand} gemeldet.'
-        if not tcs and self.lernen and self.e.werte['lernen']:
+        if not tcs and self.lernen and self.e.werte['lernen'] and not (self.sparsam and not sparsam.einzeln(satz)):  # von zwei Wuenschen nie nur den halben merken
             self._auswerten(satz, ort, body['messages'][letzter_roh + 1:], haus, text)
         neu = next((t for t in tcs if t['function']['name'] == neuheiten.NAME), None)
         if neu:

@@ -23,15 +23,22 @@ Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau ei
 Braucht den Treiber ab Version 570 und das *NVIDIA Container Toolkit*. Bei Treibern vor 580 nimmt die Box von selbst eine ältere, passende Spracherkennung. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
 
 ### Ohne Grafikkarte
-Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Nur bei dieser Auswahl gelten zusätzliche Regeln, die typische Fehler des kleinen Modells abfangen, zum Beispiel erfundene Stockwerke oder doppeltes Schalten. Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist rund 3 Sekunden, dazu kommen knapp 2 Sekunden für das Verstehen der Sprache. Von 30 Testsätzen, die nicht zum Verbessern benutzt wurden, führte sie 24 bis 25 richtig aus. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
+Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Nur bei dieser Auswahl gelten zusätzliche Regeln, die typische Fehler des kleinen Modells abfangen, zum Beispiel erfundene Stockwerke oder doppeltes Schalten. Klare Befehle und Fragen wie „Licht im Büro an“ oder „Temperatur im Schlafzimmer“ versteht die Box dort selbst, ohne Sprachmodell: Auf einem Ryzen 5 9600 (6 Kerne) war so ein Befehl samt Hören in 0,2 Sekunden erledigt. Alles andere geht an das Sprachmodell und dauert einige Sekunden. Von 118 Testsätzen führte die Box im letzten Lauf 114 richtig aus. Ein Teil der Sätze diente auch zum Verbessern. Bei allem, was an das Sprachmodell geht, ist die Box mit Grafikkarte schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
 
 ### Was die Box selbst entscheidet
-Sie liest Treiber und Speicher der Karte aus und probiert, ob die Spracherkennung dort wirklich rechnet. Danach nimmt sie die beste Aufteilung, die läuft:
-- ab etwa 6 GB Speicher: Sprachmodell (4B) und Spracherkennung auf der Karte
-- ab etwa 4 GB: Sprachmodell (4B) auf der Karte, Spracherkennung auf dem Prozessor
-- darunter: kleines Sprachmodell (2B) auf der Karte, Spracherkennung auf dem Prozessor
+Sie liest Treiber und Speicher der Karte aus und probiert, ob Whisper dort wirklich rechnet. Danach nimmt sie die beste Aufteilung, die läuft:
+- ab etwa 6 GB Speicher: Sprachmodell (4B) und Whisper auf der Karte
+- ab etwa 4 GB: Sprachmodell (4B) auf der Karte, Whisper auf dem Prozessor
+- darunter: kleines Sprachmodell (2B) auf der Karte, Whisper auf dem Prozessor
 
 Bei Intel-Grafik lässt sich der Speicher nicht auslesen, dort zählt nur die Probe.
+
+### Spracherkennung wählen
+Unter *Modell* stehen zwei zur Auswahl, der Wechsel geht im laufenden Betrieb:
+- **[Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** von NVIDIA ist voreingestellt. Es läuft immer auf dem Prozessor und braucht keine NVIDIA-Karte. Auf einem Ryzen 5 9600 brauchte es im Test 0,1 statt rund 2 Sekunden je Satz und machte bei 16 künstlich gesprochenen Sätzen nicht mehr Fehler als Whisper (medium). Es lädt einmalig 0,7 GB herunter und braucht etwa 1 GB Arbeitsspeicher. Es erkennt die Sprache selbst, sie lässt sich nicht festlegen.
+- **Whisper** läuft je nach Rechner auf der Grafikkarte oder dem Prozessor.
+
+Whisper bleibt immer bereit. Es hört zu, solange Parakeet noch lädt, nicht startet oder zu wenig Arbeitsspeicher frei ist. Wer selbst Whisper wählt, behält es auch nach Updates.
 
 ### TrueNAS
 Unter *Apps*, *Discover Apps*, Menü (⋮), *Install via YAML* einen Namen wie `nexus-box` eingeben und den Inhalt der [`compose.yaml`](compose.yaml) einfügen. Für NVIDIA vorher unter *Apps*, *Configuration*, *Settings* den Treiber einschalten (*Install NVIDIA Drivers*). Noch nicht auf einem echten TrueNAS getestet.
@@ -126,7 +133,7 @@ Ab Werk aus, einschalten auf der Einstellungsseite unter *Fähigkeiten*. Die Box
 
 ## Updates
 Von selbst wird nichts installiert. Auf der Einstellungsseite unter *Updates* nachsehen und auf *Aktualisieren* klicken.
-- Aktualisiert werden llama.cpp, whisper.cpp, Piper und SearXNG. Sprachmodelle nicht. Die Box selbst: `docker compose pull && docker compose up -d`.
+- Aktualisiert werden llama.cpp, whisper.cpp, Piper und SearXNG. Sprachmodelle nicht. Parakeet steht mit in der Liste, steckt aber in der Box selbst und wird mit ihr neu. Die Box selbst: `docker compose pull && docker compose up -d`.
 - Vorher und nachher macht die Box einen Selbsttest: Das Modell muss einen Beispielsatz verstehen, und die Box spricht einen Satz und hört sich selbst zu, ohne Lautsprecher. Geht danach etwas nicht mehr, das vorher ging, kommen die alten Versionen zurück.
 - Die Seite zeigt zu jedem Programm die installierte Version, die vor dem letzten Update und die neue. whisper.cpp nummeriert seine Pakete nicht: Bei einer neuen Fassung steht dort die Kennung des Programmstands (wie `c331e9c`), die Nummer kommt nach dem Update dazu.
 - Die vorigen Pakete bleiben als `localhost/nexusbox-vorher/…` gespeichert und brauchen Platz, bis das übernächste Update sie ersetzt.
@@ -155,6 +162,6 @@ Erst nach dem Klick auf *Eintragen*, und nur, was noch fehlt: zweimal *Wyoming*,
 Wenn dir die Box gefällt: [Spenden über PayPal](https://www.paypal.com/donate/?hosted_button_id=H94LZRQW9PFQ4)
 
 ## Lizenz
-[MIT](LICENSE). Die Programme und Modelle, die die Box herunterlädt, haben eigene Lizenzen; das Sprachmodell zeigt seine auf der Seite *Technik*.
+[MIT](LICENSE). Die Programme und Modelle, die die Box herunterlädt, haben eigene Lizenzen; das Sprachmodell zeigt seine auf der Seite *Technik*. Parakeet TDT 0.6B v3 stammt von NVIDIA ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), genutzt wird die [verkleinerte Fassung für sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).
 
 Dies ist ein unabhängiges Projekt und gehört nicht zu FutureProofHomes oder Home Assistant. Es benutzt die Nexus-Integration von FutureProofHomes, um mit Home Assistant zu sprechen.
