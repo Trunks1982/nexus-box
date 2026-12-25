@@ -181,7 +181,8 @@ def erledigt(satz: str, rufe: list, haus) -> bool:
 
 def antwort(satz: str, funde: list[tuple[dict, str]]) -> str | None:
     """Einfache Messwerte und „Wo ist …?“ aus den Live-Zustaenden vorlesen; None = das Modell soll formulieren"""
-    if any(_n(w) not in FRAGEND for w in re.findall(r'\b[a-zäöüß]\w*', satz)):
+    gefragt = {w for a, _ in funde for k in ('area', 'name') for w in _n(str(a.get(k) or '')).split()}  # getippt steht der Raum oft klein: „temperatur im büro“
+    if any(_n(w) not in FRAGEND | gefragt for w in re.findall(r'\b[a-zäöüß]\w*', satz)):
         return None
     teile = []
     for angaben, ergebnis in funde:

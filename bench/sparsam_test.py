@@ -57,6 +57,7 @@ async def main():
     for BZ.zuletzt in ([], [{'name': 'Küchenlicht'}], [{'name': 'Badlicht'}]):  # der Raum des Sprachgeraets gilt auch mitten im Gespraech
         ok(f'hier trotz Gespraech {BZ.zuletzt}', direkt.plan('Licht aus.', BZ) == [('HassTurnOff', {'name': 'Badlicht'})] and s.richten('HassTurnOff', {'name': 'Küchenlicht'}, 'Schalte das Licht aus', BZ) == {'area': 'Badezimmer', 'domain': ['light']})
     BZ.zuletzt = [{'name': 'Küchenlicht'}]; ok('„es wieder“ meint die Lampe von eben', direkt.plan('Schalte es wieder aus', BZ) == [('HassTurnOff', {'name': 'Küchenlicht'})])
+    ok('klein getippt und abgekuerzt', s.verstanden('temp küche', H) == 'Temperatur küche' and s.verstanden('Temp Temperatur', H) == 'Temp Temperatur')
     KU, V = haus('Küche', False), 'HassSetVolume'
     TV, HIER = {'name': 'Fernseher', 'area': 'Küche', 'volume_level': 70}, {'area': 'Küche', 'volume_level': 70}
     ok('Lautstaerke hier', s.richten(V, TV, 'Lautstärke auf 70 Prozent.', KU) == HIER and s.richten(V, {'area': 'Wohnzimmer', 'volume_level': 70}, 'Lautstärke auf 70', KU) == HIER)

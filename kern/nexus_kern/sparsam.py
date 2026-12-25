@@ -312,6 +312,8 @@ def verstanden(satz: str, haus) -> str:
     """„Wadezimmer“ -> „Badezimmer“, wenn es nur ein Raum sein kann"""
     raeume = {_n(b): b for b in haus.bereiche}
     bekannt = [*haus.bereiche, *(x for g in haus.geraete for x in g.alle_namen())]
+    if not re.search(r'temperatur', satz, re.I):  # „temp büro“
+        satz = re.sub(r'\btemp\b\.?', 'Temperatur', satz, flags=re.I)
     if len(satz.split()) <= 6 and (AN.search(satz) or AUS.search(satz)):  # „Nicht im Büro an“ war „Licht im Büro an“
         satz = re.sub(r'^\W*Nicht(?= (?:an|aus|im|in|wieder)\b)', 'Licht', satz)
     for w in re.findall(r'\b[A-ZÄÖÜ]\w{5,}', satz):
