@@ -11,7 +11,8 @@ case "$1" in
     *" up -d"*) for f in "$T"/startfehler*; do [ ! -f "$f" ] || { grep -q "$(cat "$f")" <<<"$*" && { mv "$f" "$T/war"; exit 1; }; }; done
       while read -r s p _; do echo "$s $p $(cat "$(b "$p")")"; done < "$T/laeuft" > "$T/l2"; mv "$T/l2" "$T/laeuft";;
     esac;;
-  ps) case "$*" in *service=kern*) echo kern1;; *) cut -d' ' -f1 "$T/laeuft";; esac;;
+  run) [ ! -f "$T/ohne_toolkit" ];;
+  ps) case "$*" in *service=helfer*) echo helfer1;; *service=kern*) echo kern1;; *) cut -d' ' -f1 "$T/laeuft";; esac;;
   inspect) cat "$T/laeuft";;
   image) case "$4" in '{{.Id}}') cat "$(b "$5")";; *) case "$5" in *vorher*) [ -e "$(b "$5")" ] || exit 1;; esac; echo "2023-11-14T22:13:20Z|v1|x@$5";; esac;;
   exec) [ ! -f "$T/stumm" ] || exit 7; grep -q '^llm.*kaputt' "$T/laeuft" && echo "modell fehler" || echo "modell ok"; echo "sprechen ok";;
@@ -32,6 +33,8 @@ neu; echo 'amd laden' > "$T/s/karte"; lauf; ok 'nur laden' 'hw geladen pakete am
 neu; echo 'nvidia start' > "$T/s/karte"; lauf; ok 'starten' 'hw fertig start nvidia && [ "$(cat "$T/s/karte_aktiv")" = nvidia ] && grep -q "teile.nvidia.yaml up -d" "$T/rufe"'
 ok 'Liste fuer die Webseite' '[ "$(cut -d" " -f1-4 "$T/s/pakete" | tr "\n" ";")" = "llm a.io/llm:v 1700000000 v1;piper b.io/piper:v 1700000000 v1;" ]'; fertig
 neu; echo 'nvidia start' > "$T/s/karte"; echo nvidia > "$T/startfehler"; lauf amd; ok 'geht nicht: alte Karte zurueck' 'hw fehler start nvidia && tail -1 "$T/rufe" | grep -q "teile.amd.yaml up -d" && [ ! -e "$T/s/karte_aktiv" ]'; fertig
+neu; echo 'nvidia pruefen' > "$T/s/karte"; lauf; ok 'NVIDIA geprueft' 'hw geprueft "" nvidia && ! grep -q "^compose" "$T/rufe"'; fertig
+for w in pruefen laden start; do neu; echo "nvidia $w" > "$T/s/karte"; touch "$T/ohne_toolkit"; lauf; ok "ohne Toolkit: $w" 'hw fehler toolkit nvidia && ! grep -q "^compose" "$T/rufe"'; fertig; done
 neu; echo 'amd start' > "$T/s/karte"; touch "$T/ladefehler"; lauf; ok 'Laden geht nicht' 'hw fehler pakete amd && ! grep -q " up " "$T/rufe"'; fertig
 for w in 'quatsch start' '$(touch boese) start' '../amd start' ''; do neu; echo "$w" > "$T/s/karte"; lauf; ok "abgelehnt: $w" '[ ! -s "$T/rufe" ] && [ ! -e "$T/s/karte" ]'; fertig; done
 neu; echo 'amd start' > "$T/ziel"; ln -s "$T/ziel" "$T/s/karte"; lauf; ok 'folgt keinem Verweis' '[ ! -s "$T/rufe" ] && [ -e "$T/ziel" ]'; fertig

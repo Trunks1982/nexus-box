@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Startet, aktualisiert und wechselt die Teile der Box. Wartet auf Signale der Webseite in /steuerung:
-#   karte      "<amd|nvidia|prozessor> <laden|start>"
+#   karte      "<amd|nvidia|prozessor> <pruefen|laden|start>"
 #   neustart, update   der Inhalt wird nicht beachtet
 # Zurück gehen hardware.json, update.json und pakete. Netzwerk braucht der Helfer nicht, das Laden macht Docker.
 set -uo pipefail
@@ -23,8 +23,14 @@ teile() { local k=$1; shift; docker compose -p "$PROJEKT-teile" -f "$ORT/teile.y
 kern() { docker ps -q --filter "label=com.docker.compose.project=$PROJEKT" --filter label=com.docker.compose.service=kern | head -1; }
 
 # ---------- Grafikkarte ----------
+nvidia_da() { # Kommt die Karte im Container an? Podman meldet eine fehlende nicht, deshalb drinnen nachsehen.
+  local ich; ich=$(docker ps -q --filter "label=com.docker.compose.project=$PROJEKT" --filter label=com.docker.compose.service=helfer | head -1)
+  docker run --rm --network none --gpus all --entrypoint test "$(docker inspect --format '{{.Image}}' "$ich")" -e /dev/nvidiactl </dev/null
+}
 karte() { # Karte, Schritt
   local neu=$1 alt=$KARTE
+  if [ "$neu" = nvidia ] && ! nvidia_da; then sagt fehler toolkit "$neu"; return; fi
+  if [ "$2" = pruefen ]; then sagt geprueft '' "$neu"; return; fi
   sagt laeuft pakete "$neu"
   if ! teile "$neu" pull; then sagt fehler pakete "$neu"; return; fi
   if [ "$2" != start ]; then sagt geladen pakete "$neu"; return; fi

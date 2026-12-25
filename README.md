@@ -20,7 +20,7 @@ Lokaler, deutscher Sprachassistent für Home Assistant. Spracherkennung, Sprachm
 Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau einer anderen Karte.
 
 ### NVIDIA
-Braucht den Treiber ab Version 580 und das *NVIDIA Container Toolkit*. `treiber.sh` aus diesem Projekt installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
+Braucht den Treiber ab Version 580 und das *NVIDIA Container Toolkit*. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
 
 ### Ohne Grafikkarte
 Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist 4 bis 5 Sekunden, und 63 von 74 Testsätzen wurden richtig ausgeführt. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.

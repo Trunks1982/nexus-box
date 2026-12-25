@@ -26,19 +26,27 @@ def netz(kaputt=False):
     return httpx.AsyncClient(transport=httpx.MockTransport(antwort))
 
 
-async def helfer(ort, zustand='fertig', schritt='start'):
+async def helfer(ort, zustand='fertig', schritt='start', toolkit=True):
     while True:
         p = ort / 'karte'
         if p.exists():
             k, s = p.read_text().split(); p.unlink()
-            (ort / 'hardware.json').write_text(json.dumps({'zustand': 'geladen' if s == 'laden' else zustand, 'schritt': schritt, 'karte': k, 'zeit': int(time.time())}))
+            (ort / 'hardware.json').write_text(json.dumps({'zustand': ('geprueft' if toolkit else 'fehler') if s == 'pruefen' else 'geladen' if s == 'laden' else zustand, 'schritt': schritt if toolkit else 'toolkit', 'karte': k, 'zeit': int(time.time())}))
         await asyncio.sleep(.05)
 
 
-async def fall(karte, vorher=None, kaputt=False, **h):
+def rechner(treiber='580.95.05'):
+    P = Path(tempfile.mkdtemp())
+    for d in ('class/drm/renderD128', 'module/nvidia', 'bus/pci/devices/1'): (P / d).mkdir(parents=True)
+    (P / 'bus/pci/devices/1/class').write_text('0x030000\n'); (P / 'bus/pci/devices/1/vendor').write_text('0x10de\n')
+    if treiber: (P / 'module/nvidia/version').write_text(treiber + '\n')
+    return P
+
+
+async def fall(karte, vorher=None, kaputt=False, sys_=None, **h):
     T = Path(tempfile.mkdtemp()); (T / 'm').mkdir(); (T / 's').mkdir(); (T / 's/bereit').touch(); rufe.clear()
     for n, b in (vorher or {}).items(): (T / 'm' / n).write_bytes(b)
-    neu = []; x = m.Hardware(T / 'h.json', T / 's', T / 'm', lambda: neu.append(1), netz(kaputt))
+    neu = []; x = m.Hardware(T / 'h.json', T / 's', T / 'm', lambda: neu.append(1), netz(kaputt), str(sys_ or rechner()))
     t = asyncio.create_task(helfer(T / 's', **h)); x.waehlen(karte); await asyncio.wait_for(x._aufgabe, 20); t.cancel()
     return x, T, neu
 
@@ -58,6 +66,15 @@ async def los():
     ok('beschaedigt', 'beschädigt' in x.fehler and not neu and not (T / 'm/gross').exists() and x.stand()['noetig'] and not x.laeuft)
     x, T, neu = await fall('nvidia', zustand='fehler')
     ok('NVIDIA ohne Treiber', 'Toolkit' in x.fehler and not neu and x.karte is None)
+    x, T, neu = await fall('nvidia')
+    ok('NVIDIA komplett', neu and x.karte == 'nvidia')
+    for was, wie, wort in (('Toolkit fehlt', {'toolkit': False}, 'Toolkit'), ('Treiber fehlt', {'sys_': rechner('')}, 'fehlt'), ('Treiber zu alt', {'sys_': rechner('550.10')}, 'zu alt: Version 550.10')):
+        x, T, neu = await fall('nvidia', **wie)
+        ok(was + ': vor dem Laden gemerkt, Befehl gezeigt', wort in x.fehler and x.stand()['befehl'] and not rufe and not neu)
+    leer = Path(tempfile.mkdtemp())
+    for k in ('nvidia', 'amd'):
+        x, T, neu = await fall(k, sys_=leer)
+        ok(f'{k}: keine Karte', x.fehler and not x.stand()['befehl'] and not rufe)
     x, T, neu = await fall('amd', zustand='fehler', schritt='pakete')
     ok('Programme nicht ladbar', 'herunterladen' in x.fehler and not neu)
     for w in ('quatsch', None, 'amd; rm'):

@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -15,6 +16,8 @@ import httpx
 
 LOG = logging.getLogger('nexus_kern')
 HF = 'https://huggingface.co/'
+TREIBER = 580  # ab hier laufen die NVIDIA-Pakete
+BEFEHL = 'curl -fsSLO https://raw.githubusercontent.com/Trunks1982/nexus-box/main/treiber.sh && bash treiber.sh'
 KARTEN = ('amd', 'nvidia', 'prozessor')
 FRIST = 3600  # laenger braucht der Helfer fuer keinen Schritt
 HOEREN = [('ggml-large-v3-turbo-q8_0.bin', HF + 'ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin', 874188075,
@@ -30,12 +33,16 @@ TEXTE = {
     'pakete': 'Die Programme ließen sich nicht herunterladen. Ist das Internet da und genug Platz auf der Festplatte?',
     'amd': 'Mit dieser Karte ließ sich die Box nicht starten. Steckt wirklich eine AMD- oder Intel-Karte im Rechner?',
     'nvidia': 'Mit der NVIDIA-Karte ließ sich die Box nicht starten. Meist fehlt der Treiber oder das NVIDIA Container Toolkit (siehe README).',
+    'toolkit': 'Der NVIDIA-Treiber ist da, aber Container kommen noch nicht an die Karte. Es fehlt das NVIDIA Container Toolkit, oder es ist nicht fertig eingerichtet.',
     'prozessor': 'Die Box ließ sich nicht starten. Mehr steht im Protokoll des Helfers.',
 }
 
 
 class Fehler(Exception):
-    """Mit einem Text, der so auf der Webseite stehen darf."""
+    """Mit einem Text, der so auf der Webseite stehen darf. hilfe: das Skript fuer den NVIDIA-Treiber kann es beheben."""
+    def __init__(self, text: str, hilfe: bool = False):
+        super().__init__(text)
+        self.hilfe = hilfe
 
 
 def gefunden(pci: str = '/sys/bus/pci/devices') -> list[str]:
@@ -50,8 +57,25 @@ def gefunden(pci: str = '/sys/bus/pci/devices') -> list[str]:
     return sorted(out - {''})
 
 
+def pruefen(karte: str, sys: str = '/sys') -> None:
+    """Fehlt etwas, das man vor dem Herunterladen merken kann? Treiber gehoeren zum Rechner, die Box installiert sie nicht."""
+    if karte == 'amd' and not list(Path(sys).glob('class/drm/renderD*')):
+        raise Fehler('Es ist keine Grafikkarte mit laufendem Treiber zu sehen. Ohne Karte geht es mit „nur der Prozessor“.')
+    if karte == 'nvidia':
+        if 'nvidia' not in gefunden(sys + '/bus/pci/devices'):
+            raise Fehler('In diesem Rechner steckt keine NVIDIA-Karte.')
+        try:
+            version = (Path(sys) / 'module/nvidia/version').read_text().strip()
+        except OSError:
+            raise Fehler('Der NVIDIA-Treiber fehlt oder läuft nicht.', True) from None
+        nummer = re.match(r'\d+', version)
+        if not nummer or int(nummer[0]) < TREIBER:
+            raise Fehler(f'Der NVIDIA-Treiber ist zu alt: Version {version[:20]}, gebraucht wird {TREIBER} oder neuer.', True)
+
+
 class Hardware:
-    def __init__(self, datei: Path, steuerung: Path, modelle: Path, neustart, http: httpx.AsyncClient | None = None):
+    def __init__(self, datei: Path, steuerung: Path, modelle: Path, neustart, http: httpx.AsyncClient | None = None, sys: str = '/sys'):
+        self.sys, self.hilfe = sys, False
         self.datei, self.steuerung, self.modelle, self.neustart = datei, steuerung, modelle, neustart
         self.http = http or httpx.AsyncClient(timeout=60, follow_redirects=True)
         self.karte: str | None = None    # fertig eingerichtet
@@ -89,12 +113,13 @@ class Hardware:
         self._los()
 
     def _los(self) -> None:
-        self.fehler, self.text, self.geladen, self.gesamt = '', 'Einen Moment …', 0, 0
+        self.fehler, self.hilfe, self.text, self.geladen, self.gesamt = '', False, 'Einen Moment …', 0, 0
         self._aufgabe = asyncio.create_task(self._einrichten())
 
     async def _einrichten(self) -> None:
         karte = self.wunsch
         try:
+            pruefen(karte, self.sys)
             if not (self.steuerung / 'bereit').exists():
                 for _ in range(20):  # beim allerersten Start ist der Helfer manchmal etwas spaeter fertig
                     await asyncio.sleep(1)
@@ -102,6 +127,11 @@ class Hardware:
                         break
                 else:
                     raise Fehler(TEXTE['docker'])
+            if karte == 'nvidia':
+                self.text = 'Prüfe die NVIDIA-Karte …'
+                ab = int(time.time())
+                self._signal('nvidia pruefen')
+                await self._warten(karte, ab, 'geprueft')
             self._signal(f'{karte} laden')  # die Programme laedt der Helfer gleichzeitig
             dateien = [KLEIN] if karte == 'prozessor' else [GROSS, *HOEREN]
             offen = [d for d in dateien if not self._da(d)]
@@ -116,7 +146,7 @@ class Hardware:
             self._signal(f'{karte} start')
             await self._warten(karte, ab)
         except Fehler as e:
-            self.fehler = str(e)
+            self.fehler, self.hilfe = str(e), e.hilfe
         except (httpx.HTTPError, OSError) as e:
             LOG.warning('Einrichtung der Hardware: %r', e)
             self.fehler = 'Das Herunterladen wurde unterbrochen. Noch einmal versuchen macht an derselben Stelle weiter.'
@@ -135,7 +165,7 @@ class Hardware:
         neu.write_text(wort)
         neu.replace(self.steuerung / 'karte')
 
-    async def _warten(self, karte: str, ab: int) -> None:
+    async def _warten(self, karte: str, ab: int, ziel: str = 'fertig') -> None:
         ende = time.time() + FRIST
         while time.time() < ende:
             await asyncio.sleep(1)
@@ -145,10 +175,10 @@ class Hardware:
                 continue
             if d.get('karte') != karte or d.get('zeit', 0) < ab or (self.steuerung / 'karte').exists():
                 continue  # noch die Antwort auf das vorige Signal
-            if d['zustand'] == 'fertig':
+            if d['zustand'] == ziel:
                 return
             if d['zustand'] == 'fehler':
-                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else karte, TEXTE['prozessor']))
+                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else karte, TEXTE['prozessor']), d['schritt'] == 'toolkit')
         raise Fehler('Der Helfer antwortet nicht.')
 
     # ---------- Modelle laden ----------
@@ -187,7 +217,7 @@ class Hardware:
         os.replace(teil, self.modelle / name)
 
     def stand(self) -> dict:
-        da = gefunden()
+        da = gefunden(self.sys + '/bus/pci/devices')
         vorschlag = 'nvidia' if 'nvidia' in da else 'amd' if da else 'prozessor'
         return {'noetig': not self.karte, 'karte': self.karte, 'wunsch': self.wunsch, 'laeuft': self.laeuft, 'gefunden': da, 'vorschlag': vorschlag,
-                'text': self.text, 'fehler': self.fehler, 'geladen': self.geladen, 'gesamt': self.gesamt}
+                'text': self.text, 'fehler': self.fehler, 'befehl': BEFEHL if self.hilfe else None, 'geladen': self.geladen, 'gesamt': self.gesamt}
