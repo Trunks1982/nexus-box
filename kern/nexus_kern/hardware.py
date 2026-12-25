@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import time
@@ -16,9 +17,11 @@ import httpx
 
 LOG = logging.getLogger('nexus_kern')
 HF = 'https://huggingface.co/'
-TREIBER = 580  # ab hier laufen die NVIDIA-Pakete
+TREIBER, TREIBER_HOEREN = 570, 580  # fuer das Sprachmodell; fuer die Spracherkennung auf der Karte
+TRUENAS = ' Bei TrueNAS geht das unter „Apps“, „Configuration“, „Settings“, „Install NVIDIA Drivers“. Danach hier noch einmal prüfen.'
 BEFEHL = 'curl -fsSLO https://raw.githubusercontent.com/Trunks1982/nexus-box/main/treiber.sh && bash treiber.sh'
 KARTEN = ('amd', 'nvidia', 'prozessor')
+ALLE = KARTEN + ('nvidia570',)  # waehlt die Box selbst, wenn der Treiber aelter ist
 FRIST = 3600  # laenger braucht der Helfer fuer keinen Schritt
 HOEREN = [('ggml-large-v3-turbo-q8_0.bin', HF + 'ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin', 874188075,
            '317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1', 'Spracherkennung'),
@@ -57,8 +60,12 @@ def gefunden(pci: str = '/sys/bus/pci/devices') -> list[str]:
     return sorted(out - {''})
 
 
-def pruefen(karte: str, sys: str = '/sys') -> None:
-    """Fehlt etwas, das man vor dem Herunterladen merken kann? Treiber gehoeren zum Rechner, die Box installiert sie nicht."""
+def truenas() -> bool:
+    return 'truenas' in platform.release().lower()
+
+
+def pruefen(karte: str, sys: str = '/sys') -> str:
+    """-> passende Variante. Fehlt etwas, das man vor dem Herunterladen merken kann? Treiber gehoeren zum Rechner, die Box installiert sie nicht."""
     if karte == 'amd' and not list(Path(sys).glob('class/drm/renderD*')):
         raise Fehler('Es ist keine Grafikkarte mit laufendem Treiber zu sehen. Ohne Karte geht es mit „nur der Prozessor“.')
     if karte == 'nvidia':
@@ -67,10 +74,12 @@ def pruefen(karte: str, sys: str = '/sys') -> None:
         try:
             version = (Path(sys) / 'module/nvidia/version').read_text().strip()
         except OSError:
-            raise Fehler('Der NVIDIA-Treiber fehlt oder läuft nicht.', True) from None
+            raise Fehler('Der NVIDIA-Treiber fehlt oder läuft nicht.' + (TRUENAS if truenas() else ''), not truenas()) from None
         nummer = re.match(r'\d+', version)
         if not nummer or int(nummer[0]) < TREIBER:
-            raise Fehler(f'Der NVIDIA-Treiber ist zu alt: Version {version[:20]}, gebraucht wird {TREIBER} oder neuer.', True)
+            raise Fehler(f'Der NVIDIA-Treiber ist zu alt: Version {version[:20]}, gebraucht wird {TREIBER} oder neuer.' + (' Neuere bringt ein Update von TrueNAS mit.' if truenas() else ''), not truenas())
+        return 'nvidia' if int(nummer[0]) >= TREIBER_HOEREN else 'nvidia570'
+    return karte
 
 
 class Hardware:
@@ -85,7 +94,7 @@ class Hardware:
         self._aufgabe: asyncio.Task | None = None
         try:
             d = json.loads(datei.read_text())
-            self.karte, self.wunsch = (d.get(k) if d.get(k) in KARTEN else None for k in ('karte', 'wunsch'))
+            self.karte, self.wunsch = (d.get(k) if d.get(k) in ALLE else None for k in ('karte', 'wunsch'))
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -119,7 +128,7 @@ class Hardware:
     async def _einrichten(self) -> None:
         karte = self.wunsch
         try:
-            pruefen(karte, self.sys)
+            karte = pruefen('nvidia' if karte == 'nvidia570' else karte, self.sys)
             if not (self.steuerung / 'bereit').exists():
                 for _ in range(20):  # beim allerersten Start ist der Helfer manchmal etwas spaeter fertig
                     await asyncio.sleep(1)
@@ -127,13 +136,13 @@ class Hardware:
                         break
                 else:
                     raise Fehler(TEXTE['docker'])
-            if karte == 'nvidia':
+            if karte.startswith('nvidia'):
                 self.text = 'Prüfe die NVIDIA-Karte …'
                 ab = int(time.time())
-                self._signal('nvidia pruefen')
+                self._signal(f'{karte} pruefen')
                 await self._warten(karte, ab, 'geprueft')
             self._signal(f'{karte} laden')  # die Programme laedt der Helfer gleichzeitig
-            dateien = [KLEIN] if karte == 'prozessor' else [GROSS, *HOEREN]
+            dateien = {'prozessor': [KLEIN], 'nvidia570': [GROSS]}.get(karte, [GROSS, *HOEREN])
             offen = [d for d in dateien if not self._da(d)]
             self.gesamt = sum(d[2] for d in offen)
             if self.gesamt > shutil.disk_usage(self.modelle).free:
@@ -178,7 +187,7 @@ class Hardware:
             if d['zustand'] == ziel:
                 return
             if d['zustand'] == 'fehler':
-                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else karte, TEXTE['prozessor']), d['schritt'] == 'toolkit')
+                raise Fehler(TEXTE.get(d['schritt'] if d['schritt'] != 'start' else karte.removesuffix('570'), TEXTE['prozessor']), d['schritt'] == 'toolkit' and not truenas())
         raise Fehler('Der Helfer antwortet nicht.')
 
     # ---------- Modelle laden ----------
@@ -219,5 +228,5 @@ class Hardware:
     def stand(self) -> dict:
         da = gefunden(self.sys + '/bus/pci/devices')
         vorschlag = 'nvidia' if 'nvidia' in da else 'amd' if da else 'prozessor'
-        return {'noetig': not self.karte, 'karte': self.karte, 'wunsch': self.wunsch, 'laeuft': self.laeuft, 'gefunden': da, 'vorschlag': vorschlag,
+        return {'noetig': not self.karte, 'karte': self.karte and self.karte.removesuffix('570'), 'wunsch': self.wunsch, 'laeuft': self.laeuft, 'gefunden': da, 'vorschlag': vorschlag,
                 'text': self.text, 'fehler': self.fehler, 'befehl': BEFEHL if self.hilfe else None, 'geladen': self.geladen, 'gesamt': self.gesamt}

@@ -23,11 +23,12 @@ services:
     volumes: ["kern-daten:/daten", "modelle:/models", "steuerung:/steuerung"]
 
   # Startet die übrigen Teile passend zur gewählten Grafikkarte. Er darf Docker steuern und hat deshalb keinen
-  # Netzwerkzugang; er nimmt nur feste Wörter an (amd, nvidia, prozessor, Neustart, Update).
+  # Netzwerkzugang; er nimmt nur feste Wörter an (Name der Karte, Neustart, Update).
   helfer:
     image: ${HELFER_IMAGE:-ghcr.io/trunks1982/nexus-box-helfer:latest}
     restart: unless-stopped
     network_mode: none
+    stop_grace_period: 30s   # beim Anhalten nimmt er die übrigen Teile mit
     security_opt: ["label=disable"]
     environment: *werte
     volumes: ["${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock", "steuerung:/steuerung"]

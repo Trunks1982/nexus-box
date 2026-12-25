@@ -71,6 +71,13 @@ async def los():
     for was, wie, wort in (('Toolkit fehlt', {'toolkit': False}, 'Toolkit'), ('Treiber fehlt', {'sys_': rechner('')}, 'fehlt'), ('Treiber zu alt', {'sys_': rechner('550.10')}, 'zu alt: Version 550.10')):
         x, T, neu = await fall('nvidia', **wie)
         ok(was + ': vor dem Laden gemerkt, Befehl gezeigt', wort in x.fehler and x.stand()['befehl'] and not rufe and not neu)
+    x, T, neu = await fall('nvidia', sys_=rechner('570.172.08'))
+    e = {'KERN_PORT': '1', 'NEXUS_DATEN': str(T)}; (T / 'hardware.json').write_text((T / 'h.json').read_text()); nexus_kern.umgebung(e)
+    ok('Treiber 570: Hoeren auf dem Prozessor', neu and x.stand()['karte'] == 'nvidia' and [r[0] for r in rufe] == ['gross'] and e['NEXUS_STT_ART'] == 'wyoming' and '4B' in e['NEXUS_LLM_MODELL'])
+    m.platform.release = lambda: '6.12.33-production+truenas'
+    x, T, neu = await fall('nvidia', sys_=rechner(''))
+    ok('TrueNAS: Hinweis statt Befehl', 'Install NVIDIA' in x.fehler and not x.stand()['befehl'])
+    m.platform.release = lambda: '6.1'
     leer = Path(tempfile.mkdtemp())
     for k in ('nvidia', 'amd'):
         x, T, neu = await fall(k, sys_=leer)

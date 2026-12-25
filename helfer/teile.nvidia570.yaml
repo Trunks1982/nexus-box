@@ -1,0 +1,13 @@
+# NVIDIA mit Treiber 570 bis 579: Das Paket der Spracherkennung braucht 580, sie läuft hier deshalb auf dem Prozessor.
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    environment: {NVIDIA_DRIVER_CAPABILITIES: "compute,utility"}   # utility: Werte der Karte für die Webseite
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: all, capabilities: [gpu]}]}}}
+    command: --models-dir /models --models-max 1 --jinja -ngl 99 -c 8192 -np 1 --reasoning-budget 0 --host 127.0.0.1 --port ${LLM_PORT}
+  whisper:
+    image: docker.io/rhasspy/wyoming-whisper:latest
+    command: --model medium-int8 --language de --beam-size 1 --uri tcp://127.0.0.1:${WHISPER_INTERN} --data-dir /data
+    volumes: ["whisper:/data"]
+volumes:
+  whisper:

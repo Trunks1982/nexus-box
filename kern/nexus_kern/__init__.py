@@ -11,7 +11,7 @@ def umgebung(e) -> None:
         karte = json.loads((Path(e.get('NEXUS_DATEN', '/daten')) / 'hardware.json').read_text())['karte']
     except (OSError, ValueError, KeyError, TypeError):
         karte = None
-    cpu = karte == 'prozessor'
+    cpu, hoeren_cpu = karte == 'prozessor', karte in ('prozessor', 'nvidia570')
     for k, v in {
         'NEXUS_HELFER': '1',
         'NEXUS_PORT': e['KERN_PORT'],
@@ -20,8 +20,8 @@ def umgebung(e) -> None:
         'NEXUS_MDNS': e.get('MDNS', '1'),
         'NEXUS_STT_PORT': e.get('WHISPER_PORT', '10300'),
         'NEXUS_STT_ZIEL': f"127.0.0.1:{e.get('WHISPER_INTERN', '10301')}",
-        'NEXUS_STT_ART': 'wyoming' if cpu else 'karte',
-        'NEXUS_STT_MODELL': 'medium-int8' if cpu else 'ggml-large-v3-turbo-q8_0.bin',
+        'NEXUS_STT_ART': 'wyoming' if hoeren_cpu else 'karte',
+        'NEXUS_STT_MODELL': 'medium-int8' if hoeren_cpu else 'ggml-large-v3-turbo-q8_0.bin',
         'NEXUS_TTS_STIMME': e.get('PIPER_STIMME', ''),
         'NEXUS_TTS_PORT': e.get('PIPER_PORT', '10200'),
         'NEXUS_SUCHE': f"http://127.0.0.1:{e.get('SUCHE_PORT', '18888')}",

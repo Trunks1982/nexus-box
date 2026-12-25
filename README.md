@@ -3,7 +3,7 @@
 Lokaler, deutscher Sprachassistent für Home Assistant. Spracherkennung, Sprachmodell und Stimme laufen auf dem eigenen Rechner. Nach dem ersten Herunterladen braucht er kein Internet, außer die Internetsuche ist eingeschaltet.
 
 ## Voraussetzungen
-- Linux-Rechner mit [Docker](https://docs.docker.com/engine/install/) (mit Compose)
+- Beliebiges Linux mit [Docker](https://docs.docker.com/engine/install/) (mit Compose), Prozessor von Intel oder AMD (64 Bit; ARM wie beim Raspberry Pi noch nicht)
 - Grafikkarte mit 8 GB Speicher empfohlen. Getestet mit AMD. NVIDIA ist vorbereitet, aber **noch nicht auf einer echten Karte getestet**.
 - Es geht auch ohne Grafikkarte, siehe unten
 - etwa 10 GB Platz auf der Festplatte, mit NVIDIA mehr
@@ -20,16 +20,19 @@ Lokaler, deutscher Sprachassistent für Home Assistant. Spracherkennung, Sprachm
 Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau einer anderen Karte.
 
 ### NVIDIA
-Braucht den Treiber ab Version 580 und das *NVIDIA Container Toolkit*. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
+Braucht den Treiber ab Version 570 und das *NVIDIA Container Toolkit*. Bei Treibern vor 580 läuft die Spracherkennung auf dem Prozessor. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
 
 ### Ohne Grafikkarte
 Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist 4 bis 5 Sekunden, und 63 von 74 Testsätzen wurden richtig ausgeführt. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
+
+### TrueNAS
+Unter *Apps*, *Discover Apps*, Menü (⋮), *Install via YAML* einen Namen wie `nexus-box` eingeben und den Inhalt der [`compose.yaml`](compose.yaml) einfügen. Für NVIDIA vorher unter *Apps*, *Configuration*, *Settings* den Treiber einschalten (*Install NVIDIA Drivers*). Noch nicht auf einem echten TrueNAS getestet.
 
 ### Podman
 Zuerst `systemctl --user enable --now podman.socket`, dann neben die `compose.yaml` eine Datei `.env` legen mit `DOCKER_SOCK=/run/user/1000/podman/podman.sock` (1000 ist die eigene Benutzernummer, siehe `id -u`). Starten mit `podman-compose up -d`. Damit die Box nach dem Einschalten von selbst startet: `systemctl --user enable podman-restart.service` und `loginctl enable-linger`.
 
 ### Warum darf ein Teil der Box Docker steuern?
-Der Container `helfer` startet die übrigen Teile passend zur gewählten Karte und macht Neustart und Updates. Dafür braucht er Zugriff auf Docker, und das bedeutet praktisch **volle Rechte auf dem Rechner**. Deshalb hat er selbst keinen Netzwerkzugang und nimmt von der Webseite nur feste Wörter an (`amd`, `nvidia`, `prozessor`, Neustart, Update). Die Webseite selbst kann Docker nicht steuern.
+Der Container `helfer` startet die übrigen Teile passend zur gewählten Karte und macht Neustart und Updates. Dafür braucht er Zugriff auf Docker, und das bedeutet praktisch **volle Rechte auf dem Rechner**. Deshalb hat er selbst keinen Netzwerkzugang und nimmt von der Webseite nur feste Wörter an (Name der Karte, Neustart, Update). Die Webseite selbst kann Docker nicht steuern.
 
 Wer lieber alles von Hand macht:
 
@@ -46,7 +49,7 @@ Wer lieber alles von Hand macht:
 - **Stimmen:** anlernen, löschen, Strenge der Erkennung
 - **Antworten:** Länge, schnelle Bestätigung, Grundanweisung, eigene Anweisung, Gedächtnis im Gespräch
 - **Fähigkeiten:** Timer, Musik, Kalender, Skripte usw. ausschalten. Freigaben selbst werden nur in Home Assistant vergeben.
-- **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Volume `nexusbox_modelle` liegt (zum Beispiel `docker compose cp modell.gguf kern:/models/`, danach die Box neu starten).
+- **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Volume `modelle` der Box liegt (zum Beispiel `docker compose cp modell.gguf kern:/models/`, danach die Box neu starten).
 - **Technik:** Welche Modelle und Programme laufen (Name, Größe, Version), was gespeichert ist und was den Rechner verlässt
 - **Updates:** nach neuen Versionen der Programme suchen und sie installieren (siehe unten)
 - **System:** Live-Verbindung zu Home Assistant, Box neu starten, Schlüssel, Mitschreiben zur Fehlersuche, Zurücksetzen

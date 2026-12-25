@@ -1,4 +1,4 @@
-# NVIDIA (CUDA). Braucht den Treiber ab Version 580 und das NVIDIA Container Toolkit. Noch nicht auf einer echten Karte getestet.
+# NVIDIA (CUDA). Braucht den Treiber ab Version 580 (sonst teile.nvidia570.yaml) und das NVIDIA Container Toolkit. Noch nicht auf einer echten Karte getestet.
 services:
   llm:
     image: ghcr.io/ggml-org/llama.cpp:server-cuda

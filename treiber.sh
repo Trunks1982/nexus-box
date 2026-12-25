@@ -6,6 +6,7 @@
 # AMD und Intel brauchen das nicht: Der Treiber steckt im System und in den Paketen der Box.
 set -euo pipefail
 PCI=${NEXUS_PCI:-/sys/bus/pci/devices}; . "${NEXUS_OS:-/etc/os-release}"
+if [[ $(uname -r) = *truenas* ]]; then echo "TrueNAS installiert den Treiber selbst: Apps, Configuration, Settings, Install NVIDIA Drivers. Hier wird nichts verändert."; exit 1; fi
 MIN=580   # ab hier laufen die NVIDIA-Pakete der Box
 ZEIGEN=; [ "${1:-}" = --zeigen ] && ZEIGEN=1
 da=; for d in "$PCI"/*; do case "$(cat "$d/class" 2>/dev/null)" in 0x03*) if [ "$(cat "$d/vendor")" = 0x10de ]; then da=1; fi;; esac; done

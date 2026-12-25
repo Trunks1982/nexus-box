@@ -58,4 +58,4 @@ configs:
 
 volumes:
   piper:
-  modelle: {name: "${NEXUS_PROJEKT}_modelle", external: true}
+  modelle: {name: "${MODELLE_VOLUME}", external: true}

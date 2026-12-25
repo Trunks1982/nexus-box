@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Startet, aktualisiert und wechselt die Teile der Box. Wartet auf Signale der Webseite in /steuerung:
-#   karte      "<amd|nvidia|prozessor> <pruefen|laden|start>"
+#   karte      "<amd|nvidia|nvidia570|prozessor> <pruefen|laden|start>"
 #   neustart, update   der Inhalt wird nicht beachtet
 # Zurück gehen hardware.json, update.json und pakete. Netzwerk braucht der Helfer nicht, das Laden macht Docker.
 set -uo pipefail
 S=${NEXUS_STEUERUNG:-/steuerung}; ORT=${NEXUS_HELFER_ORT:-/helfer}; PROJEKT=${NEXUS_PROJEKT:-nexusbox}
-export NEXUS_PROJEKT=$PROJEKT
 KARTE=''; NR=0
 
 ablegen() { # stdin -> Datei für die Webseite; mv ersetzt auch einen untergeschobenen Verweis, statt ihm zu folgen
@@ -18,8 +17,16 @@ signal() { # Name -> Inhalt (höchstens 30 Zeichen), das Signal ist danach weg
   [ -f "$S/$1" ] || return 1
   head -c 30 "$S/$1" | tr -d '\0'; unlink "$S/$1"
 }
-gueltig() { case $1 in amd|nvidia|prozessor) return 0;; *) return 1;; esac; }
-teile() { local k=$1; shift; docker compose -p "$PROJEKT-teile" -f "$ORT/teile.yaml" -f "$ORT/teile.$k.yaml" "$@" </dev/null; }
+gueltig() { case $1 in amd|nvidia|nvidia570|prozessor) return 0;; *) return 1;; esac; }
+wer_bin_ich() { # Manche Systeme (TrueNAS) geben der App einen eigenen Projektnamen. Der Rechnername ist die Kennung des Containers.
+  local p; p=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "${HOSTNAME:-$(hostname)}" 2>/dev/null)
+  if [ -n "$p" ] && [ "$p" != '<no value>' ]; then PROJEKT=$p; fi
+}
+teile() {
+  local k=$1 v; shift
+  v=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/models"}}{{.Name}}{{end}}{{end}}' "$(kern)" 2>/dev/null)
+  MODELLE_VOLUME=${v:-${PROJEKT}_modelle} docker compose -p "$PROJEKT-teile" -f "$ORT/teile.yaml" -f "$ORT/teile.$k.yaml" "$@" </dev/null
+}
 kern() { docker ps -q --filter "label=com.docker.compose.project=$PROJEKT" --filter label=com.docker.compose.service=kern | head -1; }
 
 # ---------- Grafikkarte ----------
@@ -29,7 +36,7 @@ nvidia_da() { # Kommt die Karte im Container an? Podman meldet eine fehlende nic
 }
 karte() { # Karte, Schritt
   local neu=$1 alt=$KARTE
-  if [ "$neu" = nvidia ] && ! nvidia_da; then sagt fehler toolkit "$neu"; return; fi
+  if [[ $neu = nvidia* ]] && ! nvidia_da; then sagt fehler toolkit "$neu"; return; fi
   if [ "$2" = pruefen ]; then sagt geprueft '' "$neu"; return; fi
   sagt laeuft pakete "$neu"
   if ! teile "$neu" pull; then sagt fehler pakete "$neu"; return; fi
@@ -125,14 +132,16 @@ runde() {
   if w=$(signal karte); then read -r k s <<<"$w"; if gueltig "${k:-}"; then karte "$k" "${s:-}"; fi; fi
   if signal neustart >/dev/null && [ -n "$KARTE" ]; then neu_starten; fi
   if signal update >/dev/null && [ -n "$KARTE" ]; then aktualisieren; fi
-  if [ "$KARTE" = nvidia ] && [ $((NR++ % 5)) = 0 ]; then werte_nvidia; fi
+  if [[ $KARTE = nvidia* ]] && [ $((NR++ % 5)) = 0 ]; then werte_nvidia; fi
 }
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
-trap 'exit 0' TERM INT
+# Wird die Box angehalten, gehen auch die übrigen Teile aus. Beim nächsten Start holt der Helfer sie wieder.
+trap '[ -z "$KARTE" ] || teile "$KARTE" down; exit 0' TERM INT
 chmod 1777 "$S"
 until docker version >/dev/null 2>&1; do sagt fehler docker ''; sleep 5; done
 if grep -q '"schritt":"docker"' "$S/hardware.json" 2>/dev/null; then sagt neu '' ''; fi
+wer_bin_ich
 k=$(cat "$S/karte_aktiv" 2>/dev/null); if gueltig "$k"; then KARTE=$k; teile "$k" up -d --remove-orphans && merken; fi
 touch "$S/bereit" "$S/update_bereit"
 while :; do runde; sleep 1 & wait $!; done
