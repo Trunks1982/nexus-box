@@ -18,6 +18,7 @@ def umgebung(e) -> None:
         'NEXUS_PORT': e['KERN_PORT'],
         'NEXUS_LLM_URL': f"http://127.0.0.1:{e.get('LLM_PORT', '18080')}",
         'NEXUS_LLM_MODELL': 'Qwen3.5-2B-Q4_K_M.gguf' if klein else 'Qwen3.5-4B-Q4_K_M.gguf',
+        'NEXUS_PROZESSOR': '1' if karte == 'prozessor' else '0',
         'NEXUS_MDNS': e.get('MDNS', '1'),
         'NEXUS_STT_PORT': e.get('WHISPER_PORT', '10300'),
         'NEXUS_STT_ZIEL': f"127.0.0.1:{e.get('WHISPER_INTERN', '10301')}",

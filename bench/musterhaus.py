@@ -86,7 +86,7 @@ def ziele(a):
     dom = [dom] if isinstance(dom, str) else dom
     n, b = (a.get('name') or '').lower(), (a.get('area') or '').lower()
     return [g for g in GERAETE if (not n or n in [x.lower() for x in [g[0]] + g[1]])
-            and (not b or g[3].lower() == b) and (not dom or g[2] in dom)]
+            and (not b or g[3].lower() == b) and (not dom or g[2] in dom) and not a.get('floor')]  # Stockwerke gibt es hier nicht; Home Assistant findet dann nichts
 
 
 def ausfuehren(name, a):

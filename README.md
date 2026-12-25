@@ -23,7 +23,7 @@ Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau ei
 Braucht den Treiber ab Version 570 und das *NVIDIA Container Toolkit*. Bei Treibern vor 580 nimmt die Box von selbst eine ältere, passende Spracherkennung. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
 
 ### Ohne Grafikkarte
-Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist 4 bis 5 Sekunden, und 63 von 74 Testsätzen wurden richtig ausgeführt. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
+Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Nur bei dieser Auswahl gelten zusätzliche Regeln, die typische Fehler des kleinen Modells abfangen, zum Beispiel erfundene Stockwerke oder doppeltes Schalten. Auf einem Ryzen 5 9600 (6 Kerne) dauerte ein Befehl im Test meist rund 3 Sekunden, dazu kommen knapp 2 Sekunden für das Verstehen der Sprache. Von 30 Testsätzen, die nicht zum Verbessern benutzt wurden, führte sie 24 bis 25 richtig aus. Mit Grafikkarte geht es schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
 
 ### Was die Box selbst entscheidet
 Sie liest Treiber und Speicher der Karte aus und probiert, ob die Spracherkennung dort wirklich rechnet. Danach nimmt sie die beste Aufteilung, die läuft:

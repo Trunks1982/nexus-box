@@ -52,6 +52,7 @@ if not API_KEY and os.environ.get('NEXUS_OHNE_SCHLUESSEL') != '1':
     raise SystemExit('NEXUS_API_KEY fehlt, siehe compose.yaml.')
 
 kern = Kern(Regeln.laden(REGELN), LLM_URL)
+kern.sparsam = os.environ.get('NEXUS_PROZESSOR') == '1'
 if os.environ.get('NEXUS_DATEN'):
     kern.merkdatei = Path(os.environ['NEXUS_DATEN']) / 'geraeteliste.json'
 

@@ -15,9 +15,12 @@ ap.add_argument('--llm', default='http://127.0.0.1:18081')
 ap.add_argument('--parallel', type=int, default=3)
 ap.add_argument('--port', type=int, default=18095)
 ap.add_argument('--kontrolle', action='store_true', help='Kontrollsaetze (nicht zum Verbessern benutzen)')
+ap.add_argument('--frisch', action='store_true', help='nur zum Vergleichen, nie zum Verbessern')
+ap.add_argument('--alltag', action='store_true', help='Stellen, an denen das kleine Modell gescheitert ist')
+ap.add_argument('--prozessor', action='store_true', help='mit den Regeln fuer Rechner ohne Grafikkarte')
 ap.add_argument('--setze', nargs='*', default=[], help='Regeln fuer diesen Lauf, z. B. feste_listen=false')
 A = ap.parse_args()
-FAELLE = faelle.KONTROLLE if A.kontrolle else faelle.FAELLE
+FAELLE = faelle.FRISCH if A.frisch else faelle.ALLTAG if A.alltag else faelle.KONTROLLE if A.kontrolle else faelle.FAELLE
 
 
 def frage(msgs):
@@ -54,7 +57,7 @@ def variante(name, aenderung):
     with tempfile.NamedTemporaryFile('w', suffix='.yaml') as tf:
         yaml.safe_dump(regeln, tf, allow_unicode=True); tf.flush()
         env = dict(os.environ, NEXUS_LLM_URL=A.llm, NEXUS_PORT=str(A.port), NEXUS_MDNS='0', NEXUS_REGELN=tf.name,
-                   NEXUS_OHNE_SCHLUESSEL='1', NEXUS_LOG='WARNING')
+                   NEXUS_OHNE_SCHLUESSEL='1', NEXUS_LOG='WARNING', NEXUS_PROZESSOR='1' if A.prozessor else '0')
         p = subprocess.Popen([sys.executable, '-m', 'nexus_kern.server'], cwd=KERN, env=env)
         try:
             for _ in range(40):

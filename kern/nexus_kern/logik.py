@@ -26,7 +26,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from . import musik, neuheiten, protokoll, suche, verdichter, wahrheit
+from . import musik, neuheiten, protokoll, sparsam, suche, verdichter, wahrheit
 from .bestaetigung import bestaetigung
 from .einstellungen import Einstellungen, gruppe
 from .protokoll import HAUPT
@@ -140,6 +140,7 @@ class Kern:
         self.tempo: deque[float] = deque(maxlen=20)  # Tokens je Sekunde
         self.kontext_belegt: int | None = None       # Tokens der letzten Anfrage
         self.protokoll = protokoll.Protokoll()
+        self.sparsam = False                   # Rechner ohne Grafikkarte, siehe sparsam.py
 
     # ---------- Schnell-Weg ----------
     def schnellweg(self, msgs: list[dict], letzter_user: int, satz: str, pflicht: dict) -> dict | None:
@@ -349,7 +350,17 @@ class Kern:
                 if not ziel_voll:
                     continue
                 name, args = ziel_voll, {}
-            name = self.gegenprobe(name, args, satz, erlaubt)
+            if self.sparsam and haus is not None:
+                args = sparsam.richten(kurz(name), args, satz, haus)
+                if (hell := sparsam.helligkeit(kurz(name), args, haus)) and (ziel := next((e for e in erlaubt if kurz(e) == 'HassLightSet'), None)):
+                    name, args = ziel, hell
+            name = self.gegenprobe(name, args, sparsam.teilsatz(args, satz, haus) if self.sparsam and haus is not None else satz, erlaubt)
+            if self.sparsam:
+                soll = sparsam.werkzeug(kurz(name), args, satz, haus, any(kurz(n) not in LESEN for n, _ in vorher))
+                if soll != kurz(name) and (ziel := next((e for e in erlaubt if kurz(e) == soll), None)):
+                    LOG.info('Sparsam: %s -> %s', name, ziel)
+                    name = ziel
+                    args.pop('position', None)
             if wahrheit.nur_frage(satz) and not wahrheit.liest_nur(kurz(name), name):
                 LOG.info('Waechter: %s verworfen, es war nur eine Frage', name)
                 continue
@@ -378,6 +389,12 @@ class Kern:
                     args = {'name': args.get('name') or wer[0]}
             if 'device_class' in args and (not args.get('domain') or 'light' in (args.get('domain') or [])):
                 args.pop('device_class')
+            if self.sparsam and kurz(name).startswith('Hass'):
+                args = sparsam.angaben(args, satz, haus)
+                if haus is not None:
+                    args = sparsam.raum_pruefen(kurz(name), args, satz, haus)
+            if self.sparsam and any(s['function'] == {'name': name, 'arguments': json.dumps(args, ensure_ascii=False)} for s in sauber):
+                continue  # nach dem Richten zweimal dasselbe
             if (name, json.dumps(args, sort_keys=True)) in vorher:
                 LOG.info('Waechter: Wiederholung von %s gestoppt', name)
                 continue
@@ -427,6 +444,8 @@ class Kern:
                     rufe.append((name, json.loads(tc['function'].get('arguments') or '{}'), erg.get(tc.get('id'), '')))
                 except json.JSONDecodeError:
                     return None
+        if self.sparsam:  # ein misslungener Versuch davor zaehlt nicht: Es ist erledigt, also nicht weitermachen
+            satz, rufe = sparsam.ohne_fuellwort(satz), [r for r in rufe if not wahrheit.fehlgeschlagen(r[2])]
         return bestaetigung(satz, rufe, haus)
 
     # ---------- Zustaende, die schon da sind ----------
@@ -678,6 +697,7 @@ class Kern:
             ort = _raum(_text(msgs[0].get('content')))
             if ort:
                 haus.raum = ort
+                haus.allein = sum(m['role'] == 'user' for m in msgs) == 1  # kein Gespraech davor, auf das sich der Satz beziehen koennte
                 if self.r.raum_beim_satz:
                     zusatz.append(f'Sprachgerät steht in: {ort}')
         if self.lernen and self.e.werte['lernen']:
@@ -764,7 +784,8 @@ class Kern:
 
         # Messwert genannt, den niemand gemeldet hat? Nicht sprechen, sondern nachsehen.
         gezwungen = False
-        if not tcs and text and darf_nachsehen and not geschaltet and wahrheit.erfundener_wert(
+        soll_schalten = self.sparsam and sparsam.richtung(satz)  # dann unten nachhaken, nicht nachsehen
+        if not tcs and text and darf_nachsehen and not geschaltet and not soll_schalten and wahrheit.erfundener_wert(
                 satz, text, [e for e in ergebnisse if not wahrheit.fehlgeschlagen(e)], haus):
             gezwungen, tcs = True, await nachsehen()
         elif (not tcs and text and darf_nachsehen and not vorher and wahrheit.UNWISSEN.search(text) and not wahrheit.BITTE.search(satz)
@@ -828,10 +849,14 @@ class Kern:
             tcs = [self._aufruf(suche.NAME, {'suchbegriff': satz})]
         if not tcs and not text:
             if m.get('tool_calls'):  # alles weggefiltert (z. B. Wiederholung) -> ohne Werkzeuge antworten lassen
-                anfrage.pop('tools', None)
-                anfrage.pop('tool_choice', None)
+                if self.sparsam:  # Werkzeuge stehen lassen, sonst liest das Modell alles neu ein
+                    anfrage['tool_choice'] = 'none'
+                else:
+                    anfrage.pop('tools', None)
+                    anfrage.pop('tool_choice', None)
                 r = await self._llm('Ohne Werkzeuge antworten', anfrage)
-                text = saeubern(r.json()['choices'][0]['message'].get('content') or '', self.e.max_saetze)
+                text = r.json()['choices'][0]['message'].get('content') or ''
+                text = '' if self.sparsam and re.search(r'<(tool_call|function)', text) else saeubern(text, self.e.max_saetze)
             text = text or 'Das hat leider nicht geklappt.'
         if not tcs:
             text = await self.belegen(anfrage, satz, text, ergebnisse, haus, geschaltet)
