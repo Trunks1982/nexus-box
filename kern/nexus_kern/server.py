@@ -25,7 +25,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
-from . import technik, umzug
+from . import protokoll, technik, umzug
 from .logik import Kern, Regeln, _text
 from .einrichtung import Einrichtung, Problem, dienstname
 from .einstellungen import PROMPT, LAENGEN, Einstellungen
@@ -87,6 +87,8 @@ if os.environ.get('NEXUS_SUCHE'):
 
 
 def anwenden() -> None:
+    if not kern.e.werte['mitschreiben']:
+        kern.protokoll.vergessen()
     LOG.setLevel(logging.DEBUG if kern.e.werte['mitschreiben'] else logging.INFO)
     if stimmen:
         stimmen.schwelle, stimmen.aktiv = kern.e.werte['schwelle'], kern.e.werte['stimmen']
@@ -291,6 +293,32 @@ async def status():
 async def technik_lesen():
     return await technik.stand(kern, stimmen, STT_KARTE, bool(STT_PORT), f'127.0.0.1:{TTS_PORT}' if TTS_PORT else None,
                                Path(os.environ['NEXUS_DATEN']) if os.environ.get('NEXUS_DATEN') else None, updates.version('whisper'))
+
+
+# ---------------- Protokoll ----------------
+def _prozessor() -> bool:
+    return bool(STT_PORT) and not STT_KARTE
+
+
+@app.get('/protokoll')
+async def protokoll_lesen():
+    return {**kern.protokoll.stand(kern.geraete, _prozessor()), 'texte': kern.e.werte['mitschreiben']}
+
+
+@app.delete('/protokoll')
+async def protokoll_leeren():
+    kern.protokoll.liste.clear()
+    return await protokoll_lesen()
+
+
+@app.get('/protokoll/bericht')
+async def protokoll_bericht():
+    """Zum Weitergeben, ohne Saetze und Namen."""
+    karte = await karte_lesen() or {}
+    return JSONResponse(kern.protokoll.bericht(kern.geraete, _prozessor(), {
+        **protokoll.rechner(), 'karte': karte.get('name'), 'karte_speicher': karte.get('gesamt'), 'karte_belegt': karte.get('belegt'), 'karte_auslastung': karte.get('auslastung'),
+        'aufteilung': hardware.karte if hardware else None, 'sprachmodell': kern.llm_modell, 'hoeren': technik.whisper_name(technik.HOEREN), 'hoeren_auf_karte': STT_KARTE}),
+        headers={'Cache-Control': 'no-store'})
 
 
 # ---------------- Live-Verbindung zu Home Assistant ----------------

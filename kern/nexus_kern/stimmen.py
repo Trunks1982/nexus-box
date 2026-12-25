@@ -225,7 +225,8 @@ class Stimmen:
 
     # ---------- Ergebnis eines Satzes ----------
     def gehoert(self, text: str, e: list[float] | None, sekunden: float) -> None:
-        eintrag = {'text': _norm(text), 'zeit': time.time(), 'name': None, 'werte': {}, 'anlernen': None}
+        eintrag = {'text': _norm(text), 'zeit': time.time(), 'name': None, 'werte': {}, 'anlernen': None,
+                   'dauer': self.dauer[-1] if self.dauer else None}  # so lange dauerte das Verstehen, fuers Protokoll
         a = self.anlernen
         if a and time.time() - a['seit'] > 300:
             a = self.anlernen = None

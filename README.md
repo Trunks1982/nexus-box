@@ -65,15 +65,20 @@ Wer lieber alles von Hand macht:
 - **Antworten:** Länge, schnelle Bestätigung, Grundanweisung, eigene Anweisung, Gedächtnis im Gespräch
 - **Fähigkeiten:** Timer, Musik, Kalender, Skripte usw. ausschalten. Freigaben selbst werden nur in Home Assistant vergeben.
 - **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Volume `modelle` der Box liegt (zum Beispiel `docker compose cp modell.gguf kern:/models/`, danach die Box neu starten).
+- **Protokoll:** Was wurde gefragt, was hat die Box daraus gemacht, und wie lange dauerte jeder Schritt? Mit Bericht zum Weitergeben, wenn die Box langsam ist (siehe unten)
 - **Technik:** Welche Modelle und Programme laufen (Name, Größe, Version), was gespeichert ist und was den Rechner verlässt
 - **Updates:** nach neuen Versionen der Programme suchen und sie installieren (siehe unten)
-- **System:** Live-Verbindung zu Home Assistant, Box neu starten, Schlüssel, Mitschreiben zur Fehlersuche, Sicherung, Zurücksetzen
+- **System:** Live-Verbindung zu Home Assistant, Box neu starten, Schlüssel, Sicherung, Zurücksetzen
 
 ## Sicherung und Umzug
 Auf der Einstellungsseite unter *System* bei *Sicherung und Umzug*: *Herunterladen* speichert Einstellungen, Stimmprofile und Gelerntes in einer Datei, *Einspielen* übernimmt sie auf derselben oder einer anderen Box.
 - Nicht dabei sind der Zugang zu Home Assistant, die gewählte Grafikkarte und das Sprachmodell. Das richtet jede Box selbst ein.
 - Beim Einspielen werden die Einstellungen und Stimmen mit gleichem Namen ersetzt. Andere Stimmen und anderes Gelerntes bleiben.
 - Die Datei ist unverschlüsselt und enthält Stimmprofile, also nicht weitergeben. Wer den Schlüssel der Box kennt (`sk-1` kennt jeder), kann sie im Heimnetz auch herunterladen. Wer das nicht möchte, setzt einen eigenen Schlüssel.
+
+## Ist die Box langsam?
+Die Seite *Protokoll* zeigt die letzten 100 Anfragen mit allen Schritten: Sprache verstehen, Einlesen, Formulieren, Internetsuche, Ausführen in Home Assistant. Nach fünf Anfragen steht oben, was im Mittel am längsten dauert und was helfen könnte.
+*Bericht herunterladen* speichert Zeiten, Schritte und Angaben zum Rechner (Prozessor, Speicher, Karte, Modell) in einer Datei. Sätze, Antworten, Gerätenamen und Adressen sind nicht enthalten, eigene Skripte stehen nur als „eigenes Werkzeug“ darin. Verschickt wird nichts, die Datei kann man einer Meldung auf [GitHub](https://github.com/Trunks1982/nexus-box/issues) beilegen.
 
 ## Stimmen erkennen (optional)
 Auf der Einstellungsseite unter *Stimmen* einen Namen eingeben, *Anlernen* klicken und am Sprachgerät sechs Sätze sagen. Danach weiß die Box, wer spricht, zum Beispiel bei „Was steht bei mir morgen an?“. Voraussetzung: Der Assistent in Home Assistant benutzt die Spracherkennung dieser Box (Port 10300).
@@ -134,7 +139,7 @@ Erst nach dem Klick auf *Eintragen*, und nur, was noch fehlt: zweimal *Wyoming*,
 
 ## Datenschutz und Sicherheit
 - *Aus Verbesserungen lernen* ist ab Werk aus. Eingeschaltet speichert die Box falsch verstandene Sätze und was gemeint war nur auf diesem Rechner (`gelernt.json` im Volume `kern-daten`).
-- Gesprochenes steht nur im Protokoll, wenn *Gesprochenes mitschreiben* eingeschaltet ist (oder mit `NEXUS_LOG=DEBUG` beim Kern).
+- Sätze, Antworten und Gerätenamen stehen nur im Protokoll, wenn *Gesprochenes mitschreiben* eingeschaltet ist (oder mit `NEXUS_LOG=DEBUG` beim Kern). Die Seite *Protokoll* vergisst alles beim Neustart, das Protokoll von Docker bleibt länger. Wer den Schlüssel der Box kennt, kann die Seite lesen.
 - Der Standard-Schlüssel `sk-1` ist allgemein bekannt und schützt nicht. Wer im Netzwerk ist, kann das Sprachmodell mitbenutzen und die Einstellungen der Box ändern, aber darüber nichts direkt im Haus schalten. Eigener Schlüssel: in `compose.yaml` als `NEXUS_API_KEY` eintragen und `MDNS` auf 0 stellen, danach die Box von Hand hinzufügen.
 - Der Kern merkt sich lokal die letzte Geräteliste, damit er sie beim Start einlesen kann. Gespräche speichert er nicht.
 - Spracherkennung und Stimme (Wyoming) kennen keinen, deshalb die Ports nicht ins Internet freigeben.
