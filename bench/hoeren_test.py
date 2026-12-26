@@ -42,8 +42,9 @@ def internet(q):
 
 class Programm:
     """statt sherpa-onnx"""
-    toene = []
-    def create_stream(self):
+    toene, namen = [], ''
+    def create_stream(self, hotwords=None):
+        Programm.namen = hotwords
         class S:
             result = type('R', (), {'text': ' Licht  an. '})()
             def accept_waveform(_, rate, x): Programm.toene.append((rate, len(x), float(abs(x).max()) if len(x) else 0))
@@ -72,6 +73,15 @@ async def sprechen(port, ton=b'\x00\x10' * 16000):
 
 
 async def main():
+    for a, b in (('Schaut ihn wieder aus.', 'Schalt ihn wieder aus.'), ('Erzählen wir eine kleine Geschichte.', 'Erzähl mir eine kleine Geschichte.'), ('Wie lang ist es im Wohnzimmer?', 'Wie warm ist es im Wohnzimmer?'),
+                 ('Schließe das Fall im Büro.', 'Schließe das Rollo im Büro.'), ('Wohnzimmer Stellamphöhe auf 40 Prozent.', 'Wohnzimmer Stehlampe auf 40 Prozent.'), ('Stell am Höhe auf 40', 'Stehlampe auf 40')):
+        ok('Verhoerer', hm.verhoert(a) == b, hm.verhoert(a))
+    for a in ('Schaut ihn euch an.', 'Schau das mal an.', 'Schaut mal aus dem Fenster.', 'Erzählen wir ihm davon.', 'Wie lang ist der Film?', 'Wie lang ist es noch hell?', 'Der Fall ist klar.', 'Stell die Höhe auf 40.', 'Auf jeden Fall.'):
+        ok('normaler Satz bleibt', hm.verhoert(a) == a, hm.verhoert(a))
+    ok('viel Uhr', hm.uhrzeit('Wie für haben wir?') == 'Wie viel Uhr haben wir?' and hm.uhrzeit('Wie vier haben wir gewonnen?') == 'Wie vier haben wir gewonnen?', hm.uhrzeit('Wie für haben wir?'))
+    import numpy as np
+    ok('leiser Ton wird lauter', abs(hm.lauter(np.array([0.02, -0.03]))).max() == 0.5)
+    ok('Stille und lauter Ton bleiben', abs(hm.lauter(np.array([0.001, 0.0]))).max() == 0.001 and hm.lauter(np.array([0.9]))[0] == 0.9 and len(hm.lauter(np.zeros(0))) == 0)
     h = neu()
     ok('ab Werk Parakeet, bis es da ist hoert Whisper', h.wahl == 'parakeet' and h.stand()['wahl'] == 'whisper' and not h.aktiv and not h.stand()['da'])
     netz['art'] = 'weg'; h.waehlen('parakeet'); ok('laedt', h.stand()['laedt']); await fertig(h)
@@ -96,6 +106,9 @@ async def main():
     stereo = (b'\x00\x40\x00\xc0') * 100
     Programm.toene.clear(); ok('Text gesaeubert', await h.erkennen(stereo, [48000, 2, 2]) == 'Licht an.'); ok('Stereo gemittelt', Programm.toene == [(48000, 100, 0.0)], Programm.toene)
     ok('halbes Tonstueck am Ende', await h.erkennen(b'\x00\x10\x00', [16000, 2, 1]) == 'Licht an.')
+    h.namen = lambda: ['Gäste WC', 'Lampe 2 (LED)', 'Bad/Flur', None, '', 'Küchenschrank']; await h.erkennen(stereo, [48000, 2, 2]); w = Programm.namen.split('/')
+    ok('Namen aus dem Haus helfen beim Hoeren', {'Gäste', 'Bad', 'Flur', 'Küchenschrank', 'Schalte', 'viel Uhr'} <= set(w) and not {'WC', 'LED', '2', ''} & set(w) and len(w) == len(set(w)), w)
+    h.namen = lambda: [f'Wort{chr(97 + i % 26)}{chr(97 + i // 26)}' for i in range(600)]; ok('nicht beliebig viele', len(hm.woerter(h.namen())) == hm.MAX_WOERTER); h.namen = lambda: ()
     try: h.waehlen('anderes'); ok('unbekannte Wahl', False)
     except hm.Fehler: ok('unbekannte Wahl', True)
 
@@ -104,6 +117,10 @@ async def main():
                        'auf fünfzig Prozent': 'auf fünfzig Prozent', 'Tausend Dank': 'Tausend Dank', '3hundertmal': '3hundertmal', 'Hunderte Lichter': 'Hunderte Lichter', 'Tausendsassa': 'Tausendsassa', 'in zehn Minuten': 'in zehn Minuten',
                        'Licht an, dann in 10 Minuten aus.': 'Licht an, dann in 10 Minuten aus.', 'Es sind 21.5 Grad': 'Es sind 21.5 Grad', 'eins und zwei': 'eins und zwei', '': ''}.items():
         ok(f'Zahl „{text}“ {hm.zahlen(text)!r}', hm.zahlen(text) == soll)
+
+    for text, soll in {'Erzähl was und, ähm, wie Flur haben wir gerade?': 'Erzähl was und, ähm, wie viel Uhr haben wir gerade?', 'Wie Flur ist es?': 'Wie viel Uhr ist es?', 'Wie warm ist es im Flur?': 'Wie warm ist es im Flur?',
+                       'Wie ist der Flur?': 'Wie ist der Flur?', 'Licht im Flur an.': 'Licht im Flur an.'}.items():
+        ok(f'Uhrzeit „{text}“', hm.uhrzeit(text) == soll, hm.uhrzeit(text))
 
     # im Betrieb: derselbe Anschluss fuer Home Assistant, mal Whisper, mal Parakeet
     async def whisper(l, s):
@@ -126,9 +143,9 @@ async def main():
     server.hoeren = h
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url='http://x', headers={'Authorization': 'Bearer geheim'}) as c:
         d = (await c.get('/hoeren')).json(); ok('Seite zeigt die Wahl', d['wahl'] == 'parakeet' and d['whisper'] == 'Whisper medium' and d['karte'] is False, d)
-        z = (await c.get('/status')).json(); ok('Uebersicht', z['hoeren'] is True and z['hoeren_name'] == 'Parakeet v3' and z['karte'] is False)
-        t = (await c.get('/technik')).json(); ok('Technik', t['hoeren']['hersteller'] == 'NVIDIA' and t['hoeren']['lizenz'] == 'cc-by-4.0')
-        ok('Bericht', (await c.get('/protokoll/bericht')).json()['rechner']['hoeren'] == 'Parakeet v3')
+        z = (await c.get('/status')).json(); ok('Uebersicht', z['hoeren'] is True and z['hoeren_name'] == 'Parakeet Ultra' and z['karte'] is False)
+        t = (await c.get('/technik')).json(); ok('Technik', t['hoeren']['hersteller'].startswith('Moondream') and t['hoeren']['lizenz'] == 'cc-by-4.0')
+        ok('Bericht', (await c.get('/protokoll/bericht')).json()['rechner']['hoeren'] == 'Parakeet Ultra')
         u = (await c.get('/updates')).json(); ok('steht bei den Updates', u['fest'][0]['name'].startswith('Parakeet') and 'sherpa-onnx' in u['fest'][0]['version'] and u['fest'][0]['aktiv'], u)
         ok('falsche Wahl', (await c.post('/hoeren', json={'wahl': '../x'})).status_code == 409 and (await c.post('/hoeren', content=b'[')).status_code == 409)
         d = (await c.post('/hoeren', json={'wahl': 'whisper'})).json(); ok('zurueck zu Whisper', d['wahl'] == 'whisper' and (await c.get('/technik')).json()['hoeren']['name'] == 'Whisper medium')

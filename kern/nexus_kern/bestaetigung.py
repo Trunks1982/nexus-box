@@ -10,7 +10,7 @@ from .zuhause import arten_im_satz
 SCHALTEN = {'HassTurnOn', 'HassTurnOff', 'HassLightSet', 'HassSetPosition'}
 # Mehrere Wuensche, Bedingungen und Fragen formuliert weiter das Modell
 MEHR = re.compile(r'\?|,|\b(und|dann|danach|außerdem|aber|sondern|wenn|falls|außer|nur|bis|für|noch ein\w*)\b', re.I)
-FARBEN = {'red': 'rot', 'green': 'grün', 'blue': 'blau', 'yellow': 'gelb', 'orange': 'orange', 'purple': 'lila', 'pink': 'rosa', 'white': 'weiß', 'warm white': 'warmweiß'}
+FARBEN = {'red': 'rot', 'green': 'grün', 'blue': 'blau', 'yellow': 'gelb', 'orange': 'orange', 'purple': 'lila', 'pink': 'rosa', 'white': 'weiß', 'warm white': 'warmweiß', 'turquoise': 'türkis', 'magenta': 'magenta'}
 
 
 def _im_raum(raum: str) -> str:

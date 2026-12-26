@@ -26,8 +26,9 @@ from pathlib import Path
 import httpx
 import yaml
 
-from . import direkt, musik, neuheiten, protokoll, sparsam, suche, verdichter, wahrheit
+from . import direkt, musik, neuheiten, protokoll, sparsam, suche, verdichter, verhoert, wahrheit
 from .bestaetigung import bestaetigung
+from .zuhause import arten_im_satz
 from .einstellungen import Einstellungen, gruppe
 from .protokoll import HAUPT
 from .zuhause import BEFEHL
@@ -112,6 +113,22 @@ def saeubern(text: str, max_saetze: int = 3) -> str:
     return ' '.join(saetze)
 
 
+ERZAEHLEN = re.compile(r'\b(geschichten?|märchen|gedichte?|witze?|erzähl\w*)\b', re.I)
+
+
+UHRFRAGE = re.compile(r'\b(wie ?viel uhr (haben wir|ist es)|wie spät (ist es|haben wir)|uhrzeit)\b', re.I)
+UHRZEIT = re.compile(r'\b(es ist|wir haben)\b[^.!?]{0,20}\b\d{1,2}([:.]\d\d| uhr)\b', re.I)
+
+
+WER_BIN_ICH = re.compile(r'\bwer (bin ich|ich bin)\b|\bwie (heiße ich|ich heiße)\b|\bmit wem du\b|\bmein name\b', re.I)
+UM_MICH = re.compile(r'\b(ich|mich|mir|mein\w*)\b', re.I)  # Dafuer muss das Modell wissen, wer spricht
+
+
+def satzgrenze(satz: str, grenze: int) -> int:
+    """So viele Saetze darf die Antwort haben: eine Geschichte braucht mehr, zwei Fragen in einem Satz auch"""
+    return max(grenze, 8) if ERZAEHLEN.search(satz) else max(grenze, 3) if re.search(r'\bund\b', satz, re.I) else grenze
+
+
 class Kern:
     def __init__(self, regeln: Regeln, llm_url: str, modell: str = 'nexus', max_runden: int = 4):
         self.r = regeln
@@ -141,6 +158,7 @@ class Kern:
         self.kontext_belegt: int | None = None       # Tokens der letzten Anfrage
         self.protokoll = protokoll.Protokoll()
         self.sparsam = False                   # Rechner ohne Grafikkarte, siehe sparsam.py
+        self.ohne_modell = False               # klare Befehle und Fragen selbst beantworten, siehe direkt.py
 
     # ---------- Schnell-Weg ----------
     def schnellweg(self, msgs: list[dict], letzter_user: int, satz: str, pflicht: dict) -> dict | None:
@@ -354,6 +372,11 @@ class Kern:
                 args = sparsam.richten(kurz(name), args, satz, haus)
                 if (hell := sparsam.helligkeit(kurz(name), args, haus)) and (ziel := next((e for e in erlaubt if kurz(e) == 'HassLightSet'), None)):
                     name, args = ziel, hell
+            elif self.ohne_modell and haus is not None:
+                soll, ohne = sparsam.nichts_erfinden(kurz(name), args, satz, haus)
+                if soll != kurz(name) and (ziel := next((e for e in erlaubt if kurz(e) == soll), None)):
+                    LOG.info('Farbe oder Helligkeit stand nicht im Satz: %s -> %s', name, ziel)
+                    name, args = ziel, ohne
             name = self.gegenprobe(name, args, sparsam.teilsatz(args, satz, haus) if self.sparsam and haus is not None else satz, erlaubt)
             if self.sparsam:
                 soll = sparsam.werkzeug(kurz(name), args, satz, haus, any(kurz(n) not in LESEN for n, _ in vorher))
@@ -435,9 +458,9 @@ class Kern:
         return name
 
     def selbst_verstanden(self, satz: str, haus, erlaubt: set[str]) -> list[dict]:
-        """Ohne Grafikkarte: klare Befehle ohne Modell. Hat die Box zu diesem Satz etwas gelernt, entscheidet das Modell damit."""
+        """Klare Befehle ohne Modell. Hat die Box zu diesem Satz etwas gelernt, entscheidet das Modell damit."""
         voll = {kurz(n): n for n in erlaubt}
-        if voll.get(musik.SUCHEN) and voll.get(musik.SPIELEN) and (name := direkt.musik_suche(satz, haus)):
+        if self.sparsam and voll.get(musik.SUCHEN) and voll.get(musik.SPIELEN) and (name := direkt.musik_suche(satz, haus)):
             return self.waechter([self._aufruf(voll[musik.SUCHEN], {'search_query': name})], satz, erlaubt, [], {}, haus)
         schritte = direkt.plan(satz, haus)
         if not schritte or any(n not in voll for n, _ in schritte):
@@ -470,6 +493,8 @@ class Kern:
                 return sparsam.fazit(rufe, haus, []) or None
             if len(rufe) > 1:
                 return sparsam.bestaetigungen(satz, rufe, haus)
+        elif self.ohne_modell and direkt.erledigt(satz, [r for r in rufe if not wahrheit.fehlgeschlagen(r[2])], haus):
+            return sparsam.fazit(rufe, haus, []) or None
         return bestaetigung(satz, rufe, haus)
 
     # ---------- Zustaende, die schon da sind ----------
@@ -541,6 +566,13 @@ class Kern:
         text = json.dumps({'fassung': 2, 'system': system, 'tools': tools}, ensure_ascii=False)
         if not self.merkdatei or text == self._gemerkt:
             return
+        if self._gemerkt:  # ab der ersten geaenderten Stelle muss das Modell alles neu lesen: welche ist es?
+            alt = json.loads(self._gemerkt)
+            if alt['tools'] != tools:
+                LOG.debug('Geaendert: Werkzeuge, %d statt %d', len(tools), len(alt['tools']))
+            a, b = alt['system'].split('\n'), system.split('\n')
+            i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            LOG.debug('Geaendert: Zeile %d von %d, „%s“ statt „%s“', i + 1, len(b), ''.join(b[i:i + 1])[:90], ''.join(a[i:i + 1])[:90])
         try:
             neu = self.merkdatei.with_suffix('.neu')
             neu.touch(mode=0o600)
@@ -660,14 +692,43 @@ class Kern:
         if gehoert and gehoert['anlernen']:  # Anlernen: nichts ausfuehren, nur bestaetigen
             return self._antwort(gehoert['anlernen'], [], t0)
 
-        if self.sparsam and haus is not None and (richtig := sparsam.verstanden(satz, haus)) != satz:
-            LOG.info('Sparsam: Raum war verhoert')
+        selbst = (self.sparsam or self.ohne_modell) and haus is not None
+        if selbst and (ort := _raum(roh_system)):
+            haus.raum, haus.allein = ort, sum(m['role'] == 'user' for m in msgs) == 1
+        if selbst:
+            haus.zuletzt = direkt.zuletzt(msgs[:letzter_user])
+            haus.farbig = self.zuhause.farbig if self.zuhause and self.zuhause.bereit else None
+        # Mit Grafikkarte nur bei Fragen nach Zuständen oder wenn die Box den Satz danach selbst versteht. Sonst sieht das Modell ihn, wie er ankam.
+        if haus is not None:  # Antwort auf „Meinst du das Kinderzimmer oder das Schlafzimmer?“
+            davor = next((i for i in range(letzter_user - 1, -1, -1) if msgs[i]['role'] == 'user'), None)
+            frage = next((_text(m.get('content')) for m in reversed(msgs[:letzter_user]) if m['role'] == 'assistant'), '') or ''
+            lernt = self.lernen if self.lernen and self.e.werte['lernen'] else None
+            worte, erste_runde = lernt.bekannte() if lernt else {}, letzter_user == len(msgs) - 1
+            neu = sagen = ''
+            for w in (worte, {}) if davor is not None else ():  # ohne Gelerntes: in Runde zwei ist die Antwort schon gelernt
+                gefragt = verhoert.berichtigen(_text(msgs[davor]['content']), haus, w)
+                neu, sagen = verhoert.antwort(frage, gefragt, satz, haus)
+                if neu or sagen:
+                    break
+            if neu and lernt and erste_runde and (offen := verhoert.nachfrage(gefragt, haus)):
+                if ziel := next((z for z in [*offen[2], *haus.bereiche] if verhoert._ersetzen(gefragt, offen[1], z) == neu), None):
+                    lernt.wort(offen[1], ziel, noetig=len(offen[2]))
+            if sagen:
+                return self._antwort(sagen, [], t0)
+            gehoert_als, satz = satz, neu or verhoert.berichtigen(satz, haus, worte)
+            if lernt and erste_runde and satz == gehoert_als:  # nur was der Nutzer selbst sagt, nie die eigene Korrektur
+                lernt.nochmal(satz, _raum(roh_system) or '', haus)
+            msgs[letzter_user] = {'role': 'user', 'content': satz}
+        if selbst and (richtig := sparsam.verstanden(satz, haus)) != satz and (self.sparsam or re.search(r'\btemp\b', satz, re.I) or (wahrheit.nur_frage(satz) and arten_im_satz(satz)) or direkt.plan(richtig, haus) or direkt.ohne_farbe(richtig, haus)):
+            LOG.info('Raum oder Wort war verhoert')
             satz = richtig
             msgs[letzter_user] = {'role': 'user', 'content': satz}
-        if self.sparsam and haus is not None and (ort := _raum(roh_system)):
-            haus.raum, haus.allein = ort, sum(m['role'] == 'user' for m in msgs) == 1
-        if self.sparsam and haus is not None:
-            haus.zuletzt = direkt.zuletzt(msgs[:letzter_user])
+
+        if haus is not None and letzter_user == len(msgs) - 1 and (offen := verhoert.nachfrage(satz, haus)):
+            LOG.info('Raum unklar, frage nach')
+            protokoll.notiz('Raum unklar, fragt nach, ohne Modell')
+            self.letzte = time.time()
+            return self._antwort(offen[0], [], t0)
 
         # bisherige Aufrufe dieser Runde
         vorher = []
@@ -686,12 +747,15 @@ class Kern:
             return self._antwort(fertig, [], t0)
 
         kurz_gesagt = self.schon_erledigt(body['messages'][letzter_roh + 1:], satz, haus)
+        farblos = direkt.ohne_farbe(satz, haus) if selbst else ''
+        if kurz_gesagt and farblos:
+            kurz_gesagt += ' ' + farblos
         if kurz_gesagt:
             LOG.info('Bestaetigung ohne Modell')
             protokoll.notiz('Schnelle Bestätigung, ohne Modell')
             self.letzte = time.time()
             LOG.debug('Satz: %s | Antwort: %s', satz, kurz_gesagt)
-            if self.lernen and self.e.werte['lernen'] and not (self.sparsam and direkt.plan(satz, haus)):  # was die Box selbst versteht, muss sie nicht lernen
+            if self.lernen and self.e.werte['lernen'] and not (selbst and direkt.plan(satz, haus)):  # was die Box selbst versteht, muss sie nicht lernen
                 self._auswerten(satz, _raum(roh_system), body['messages'][letzter_roh + 1:], haus, kurz_gesagt)
             return self._antwort(kurz_gesagt, [], t0)
 
@@ -699,12 +763,18 @@ class Kern:
         if sofort:
             protokoll.notiz('Antwort auf Rückfrage, ohne Modell')
             return self._antwort('', [sofort], t0)
-        if self.sparsam and not vorher and (rufe := self.selbst_verstanden(satz, haus, {t.get('function', t)['name'] for t in tools})):
+        if selbst and not vorher and (rufe := self.selbst_verstanden(satz, haus, {t.get('function', t)['name'] for t in tools})):
             LOG.info('Selbst verstanden: %s', [t['function']['name'] for t in rufe])
             protokoll.notiz('Selbst verstanden, ohne Modell')
             self.letzte = time.time()
             self.merken(roh_system, roh_tools)
             return self._antwort('', rufe, t0)
+
+        if farblos and not vorher and not direkt.plan(satz, haus):
+            protokoll.notiz('Lampe kann keine Farben, ohne Modell')
+            self.letzte = time.time()
+            LOG.debug('Satz: %s | Antwort: %s', satz, farblos)
+            return self._antwort(farblos, [], t0)
 
         dies = musik.genau_dies(msgs, letzter_user + 1, self.neu_gesucht)
         spielen = next((n for n in (t.get('function', t)['name'] for t in tools) if kurz(n) == musik.SPIELEN), None)
@@ -719,7 +789,7 @@ class Kern:
             return self._antwort('', [self._aufruf(*erneut)], t0)
 
         bereit = self.bereitlegen(msgs, letzter_user, satz, haus, roh_system, tools) if self.zuhause and not vorher else []
-        if bereit and self.sparsam and (text := direkt.antwort(satz, [(json.loads(tc['function']['arguments']), m['content']) for tc, m in zip(bereit[0]['tool_calls'], bereit[1:])])):
+        if bereit and selbst and (text := direkt.antwort(satz, [(json.loads(tc['function']['arguments']), m['content']) for tc, m in zip(bereit[0]['tool_calls'], bereit[1:])])):
             protokoll.notiz('Selbst beantwortet, ohne Modell')
             self.letzte = time.time()
             return self._antwort(text, [], t0)
@@ -758,7 +828,10 @@ class Kern:
                     self.lernen.genutzt(erfahrung)
         if gehoert and gehoert['name']:
             from .stimmen import UNBEKANNT
-            zusatz.append('Nutzer: unbekannt' if gehoert['name'] == UNBEKANNT else f"Nutzer: {gehoert['name']}")
+            if gehoert['name'] != UNBEKANNT:
+                zusatz.append(f"Nutzer: {gehoert['name']}")
+            elif UM_MICH.search(satz):  # sonst kommt auf „Schalt ihn wieder an“ gern „Ich kenne dich noch nicht“
+                zusatz.append('Nutzer: unbekannt')
         if self.zuhause and all(kurz(n) in LESEN for n, _ in vorher) and (lampen := self.zuhause.lampen(satz, haus)):
             zusatz.append(lampen)
         for falsch, echt in wahrheit.verhoert(satz, haus):
@@ -794,7 +867,7 @@ class Kern:
         roh = r.json()
         m = roh['choices'][0]['message']
         tcs = self.waechter(m.get('tool_calls') or [], satz, erlaubt, vorher, pflicht, haus)
-        text = saeubern(m.get('content') or '', self.e.max_saetze)
+        text = saeubern(m.get('content') or '', satzgrenze(satz, self.e.max_saetze))
         if self.sparsam and sparsam.KAPUTT.search(m.get('content') or ''):
             text = ''  # Werkzeugaufruf als Text geschrieben, das liest niemand vor
         if self.sparsam and any(kurz(t['function']['name']) not in LESEN for t in tcs) and (fehlt := sparsam.je_raum(satz, haus, vorher, erlaubt)) is not None:
@@ -850,6 +923,11 @@ class Kern:
         elif (not tcs and text and darf_nachsehen and not vorher and wahrheit.UNWISSEN.search(text) and not wahrheit.BITTE.search(satz)
               and wahrheit.nennt_haus(satz, haus)):
             gezwungen, tcs = True, await nachsehen()  # "kann ich nicht sehen", ohne nachgesehen zu haben
+        # Uhrzeit gefragt oder genannt, ohne auf die Uhr gesehen zu haben? Sonst erfindet das Modell eine.
+        uhr = next((n for n in erlaubt if kurz(n) == 'GetDateTime'), None)
+        if not tcs and text and uhr and not gezwungen and (UHRFRAGE.search(satz) or UHRZEIT.search(text)) and not any(kurz(n) == 'GetDateTime' for n, _ in vorher):
+            LOG.info('Uhrzeit ohne nachzusehen, jetzt: GetDateTime')
+            gezwungen, tcs = True, [self._aufruf(uhr, {})]
         # Ohne Werkzeug geantwortet, obwohl eine Frage gestellt oder eine Schaltung behauptet wurde? Einmal nachhaken.
         behauptet = bool(BEHAUPTUNG.search(text))
         if vorher:  # schon nachgesehen, aber nichts geschaltet: nur bei Befehlen und "ich habe ..." nachhaken
@@ -891,13 +969,13 @@ class Kern:
                     LOG.info('Nachgehakt: %s', [t['function']['name'] for t in tcs2])
                     tcs = tcs2
                 elif behauptet:  # nie eine Schaltung behaupten, die nicht stattgefunden hat
-                    text = saeubern(m2.get('content') or '', self.e.max_saetze)
+                    text = saeubern(m2.get('content') or '', satzgrenze(satz, self.e.max_saetze))
                     if not text or BEHAUPTUNG.search(text) or JETZT_SO.search(text):
                         text = 'Das hat leider nicht geklappt. Sag es bitte noch einmal.'
                 elif ist_frage(satz) and wahrheit.nennt_haus(satz, haus) and not text.endswith('?'):
                     tcs = await nachsehen()  # Frage zum Zuhause: nie aus dem Kopf beantworten
                 elif vorgegeben:
-                    text = saeubern(m2.get('content') or '', self.e.max_saetze)
+                    text = saeubern(m2.get('content') or '', satzgrenze(satz, self.e.max_saetze))
                     if not text or wahrheit.GESEHEN.search(text) or wahrheit.GESUCHT.search(text):
                         text = 'Das habe ich leider nicht verstanden. Sag es bitte noch einmal.'
         if not tcs and not vorher and suche.NAME in erlaubt and not text.endswith('?') and (
@@ -920,10 +998,16 @@ class Kern:
                     anfrage.pop('tool_choice', None)
                 r = await self._llm('Ohne Werkzeuge antworten', anfrage)
                 text = r.json()['choices'][0]['message'].get('content') or ''
-                text = '' if self.sparsam and sparsam.KAPUTT.search(text) else saeubern(text, self.e.max_saetze)
+                text = '' if self.sparsam and sparsam.KAPUTT.search(text) else saeubern(text, satzgrenze(satz, self.e.max_saetze))
             text = text or 'Das hat leider nicht geklappt.'
         if not tcs:
             text = await self.belegen(anfrage, satz, text, ergebnisse, haus, geschaltet)
+            if gehoert and gehoert['name'] and gehoert['name'].startswith('unbekannt') and WER_BIN_ICH.search(satz):
+                text = 'Ich kenne dich noch nicht.'
+            # Nach der Uhrzeit gefragt und nachgesehen, aber sie fehlt in der Antwort oder stimmt nicht: selbst dazusagen
+            zeit = next((m.group(1) for e in ergebnisse if (m := re.search(r'\W*time\W+(\d\d:\d\d)', e))), None)
+            if zeit and UHRFRAGE.search(satz) and zeit not in text and zeit.lstrip('0') not in text:
+                text = ' '.join([*(s for s in re.split(r'(?<=[.!?])\s+', text) if s and not re.search(r'\d:\d\d|\buhr\b', s, re.I)), f'Es ist {zeit} Uhr.'])
             # Alter Aufenthaltsort: die Uhrzeit gehoert immer dazu, das Modell laesst sie oft weg
             for ort, stand in re.findall(r'aufenthaltsort: \W*([^,(\n]+)[^(\n]*\(zuletzt gemeldet\s+([^)]+?)\)', ' '.join(ergebnisse).replace('\\n', '\n')):
                 if ort.strip() in text and not (set(re.findall(r'\d\d:\d\d', stand)) & set(re.findall(r'\d\d:\d\d', text))):
@@ -1029,7 +1113,7 @@ class Kern:
             'messages': [{'role': 'system', 'content': system}, *verlauf,
                          {'role': 'user', 'content': f'Suchergebnisse zu „{begriff}“:\n{treffer}\n\nFrage: {satz}'}]})
         r.raise_for_status()
-        return saeubern(r.json()['choices'][0]['message'].get('content') or '', self.e.max_saetze) or 'Dazu habe ich im Internet leider nichts gefunden.'
+        return saeubern(r.json()['choices'][0]['message'].get('content') or '', satzgrenze(satz, self.e.max_saetze)) or 'Dazu habe ich im Internet leider nichts gefunden.'
 
     def _auswerten(self, satz: str, ort: str, runde: list[dict], haus, text: str) -> None:
         """Runde fertig: War sie eine Verbesserung der vorigen? Das prueft das Modell erst nach der Antwort."""
@@ -1077,7 +1161,7 @@ class Kern:
             {'role': 'user', 'content': f'(Systemhinweis: {hinweis} Antworte dem Nutzer neu, ohne diesen Hinweis zu erwähnen.)'}]))
         neu = ''
         if r.status_code < 400:
-            neu = saeubern(r.json()['choices'][0]['message'].get('content') or '', self.e.max_saetze)
+            neu = saeubern(r.json()['choices'][0]['message'].get('content') or '', satzgrenze(satz, self.e.max_saetze))
         if neu and not einwand(neu):
             return neu
         for rest in (neu, text):

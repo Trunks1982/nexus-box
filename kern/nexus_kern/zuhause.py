@@ -472,6 +472,15 @@ class Zuhause:
         self.genutzt += bool(out)
         return out
 
+    def farbig(self, g) -> bool | None:
+        """Kann diese Lampe Farben? None = nicht bekannt"""
+        if not self.bereit or g.domain != 'light':
+            return None
+        namen = set(map(_n, g.alle_namen()))
+        z = [z for k, z in self.zustaende.items() if k.startswith('light.') and _n(str(z['a'].get('friendly_name') or '')) in namen]
+        arten = z[0]['a'].get('supported_color_modes') if len(z) == 1 else None
+        return bool({'hs', 'xy', 'rgb', 'rgbw', 'rgbww'} & set(arten)) if isinstance(arten, (list, tuple)) and arten else None
+
     def lampen(self, satz: str, haus) -> str:
         """ "Zu dunkel hier": welche Lampen im Raum sind an, und wie hell? Leer, wenn es nicht darum geht."""
         if not self.bereit or not HELLIGKEIT.search(satz):

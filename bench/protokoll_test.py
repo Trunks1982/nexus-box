@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'kern'))
 import httpx
 from musterhaus import TOOLS, system_text
 from nexus_kern import server
+server.kern.ohne_modell = False  # hier geht es um die Schritte des Modells
 
 SKRIPT = {'type': 'function', 'function': {'name': 'script__geheimtuer', 'description': 'x', 'parameters': {'type': 'object', 'properties': {}}}}
 gut = alle = 0

@@ -1,7 +1,8 @@
-"""Klare Befehle und Fragen selbst verstehen, ohne Sprachmodell. Nur bei der Auswahl „Prozessor“, dort kostet jede Frage an das Modell Sekunden.
+"""Klare Befehle und Fragen selbst verstehen, ohne Sprachmodell: Das spart mit Grafikkarte etwa eine Sekunde, auf dem Prozessor mehrere.
 
 Wie die eingebaute Erkennung von Home Assistant, aber ohne Satzliste: Tunwort, Geraet und Raum muessen im Satz stehen, und es darf kein Wort
-uebrig bleiben, das hier niemand kennt. Sonst entscheidet das Modell. Schloesser, Tore, Rollos und Musik bleiben immer beim Modell.
+uebrig bleiben, das hier niemand kennt. Sonst entscheidet das Modell. Schloesser, Tore und Rollos bleiben immer beim Modell,
+Musik nur mit Grafikkarte.
 """
 from __future__ import annotations
 
@@ -13,12 +14,17 @@ import yaml
 from .autokorrektur import _n
 from .bestaetigung import _im_raum
 from .musik import _name as _musikname
-from .sparsam import ALLERWELT, FARBE, LICHT, PROZENT, SCHALTBAR, SCHALTWORT, SPIEL, TEILE, VERNEINT, WO, _ziel_typen, ohne_fuellwort, raeume_schalten, raumnamen, richtung
+from .sparsam import ALLERWELT, LICHT, PROZENT, SCHALTBAR, SCHALTWORT, SPIEL, TEILE, VERNEINT, WO, _ziel_typen, ohne_fuellwort, raeume_schalten, raumnamen, richtung
 from .wahrheit import fehlgeschlagen, nennt_raum, nur_frage
+from .zuhause import arten_im_satz
 
 NEBENBEI = set('ich wir du mir uns mal bitte doch jetzt gerade wieder das die der den dem ein eine einen im in ins am an aus ab auf bei beim vom von zu und hier '
                'schalte schalt schaltet schalten mach mache macht machen knips knipse stell stelle stellt dimm dimme dimmt dreh drehe anschalten ausschalten '
                'einschalten abschalten anmachen ausmachen licht lichter lampe lampen alle prozent kannst koenntest wuerdest moechte dass nexus hey ok okay danke'.split())
+FARBWORT = {'rot': 'red', 'gruen': 'green', 'blau': 'blue', 'gelb': 'yellow', 'orange': 'orange', 'lila': 'purple', 'violett': 'purple', 'rosa': 'pink', 'pink': 'pink',
+            'tuerkis': 'turquoise', 'magenta': 'magenta', 'weiss': 'white'}  # Warmweiss, Tageslicht und bunt entscheidet das Modell
+FENSTERFRAGE = set('welche welches ist sind steht stehen das die der ein eins eines irgendein irgendeins irgendwo irgendwelche noch alle fenster offen geoeffnet auf zu geschlossen '
+                   'gerade jetzt aktuell denn eigentlich bitte mal im in haus hause kannst du mir uns sagen ob nexus hey'.split())
 BEZUG = {'es', 'sie', 'ihn', 'beide', 'beides'}
 UNGENAU = re.compile(r'\b(musik|was|etwas|irgend\w*|lied(er)?|songs?|titel|sender|weiter|noch ?mal|wieder|nächste\w*|vorherige\w*|letzte\w*|neu\w*|aktuell\w*|lauter|leiser|'
                      r'playlist\w*|hörb\w*|spiel\w*|favorit\w*|prozent|uhr|minuten?|album|alben|cd|von|timer|wenn|danach|dann)\b', re.I)
@@ -26,7 +32,11 @@ FRAGEND = set('wo ist sind und gerade jetzt denn kannst du mir uns mal bitte sag
               'aktuell aktuelle welche wir haben eigentlich raumtemperatur nexus hey'.split())
 
 
-def _teil(teil: str, haus, r: str | None, licht: bool, einziger: bool, knapp: bool = False) -> tuple[str, dict] | None:
+def _farben(teil: str) -> list[str]:
+    return [FARBWORT[w] for w in _n(teil).split() if w in FARBWORT]
+
+
+def _teil(teil: str, haus, r: str | None, licht: bool, einziger: bool, knapp: bool = False, farbe: str = '') -> tuple[str, dict] | None:
     """Ein Wunsch -> (Kurzname des Werkzeugs, Angaben); None = nicht eindeutig"""
     text = f' {_n(teil)} '
     raeume_ = raumnamen(haus) | ALLERWELT
@@ -53,8 +63,12 @@ def _teil(teil: str, haus, r: str | None, licht: bool, einziger: bool, knapp: bo
     zahlen = re.findall(r'\d+', text)
     if len(zahlen) != len(prozent) or len(prozent) > 1 or any(int(x) > 100 for x in prozent):
         return None
-    if [w for w in text.split() if w not in NEBENBEI and w not in prozent]:
+    farben = [w for w in text.split() if w in FARBWORT]
+    if [w for w in text.split() if w not in NEBENBEI and w not in prozent and w not in farben and not (farben and w == 'farbe')]:
         return None
+    if len(farben) > 1 or (farben and (prozent or r == 'HassTurnOff')):
+        return None
+    farbe = FARBWORT[farben[0]] if farben else '' if r or prozent else farbe
     if genannt:
         g = genannt[0][1]
         if g.domain not in SCHALTBAR or (raeume and g.bereich != raeume[0]) or sum(_n(g.name) in map(_n, x.alle_namen()) for x in haus.geraete) != 1:
@@ -67,6 +81,8 @@ def _teil(teil: str, haus, r: str | None, licht: bool, einziger: bool, knapp: bo
             return None
         einzig = len(lampen) == 1 and sum(_n(lampen[0].name) in map(_n, x.alle_namen()) for x in haus.geraete) == 1
         ziel, nur_licht = {'name': lampen[0].name} if einzig else {'area': lampen[0].bereich, 'domain': ['light']}, True
+    if farbe:
+        return ('HassLightSet', {**ziel, 'color': farbe}) if nur_licht else None
     if prozent:
         return ('HassLightSet', {**ziel, 'brightness': int(prozent[0])}) if nur_licht and r != 'HassTurnOff' else None
     return (r, ziel) if r else None
@@ -143,28 +159,70 @@ def musik_nummer(liste: str, frage: str) -> int | None:
     return int(m.group(1)) if genau or sender or (zahlen and all(z in re.findall(r'\d+', titel) for z in zahlen)) else None
 
 
+def _kann_farbe(schritte: list[tuple[str, dict]], haus) -> tuple[list, list[str]]:
+    """Farben nur an Lampen schicken, die das koennen. -> (Schritte, Saetze ueber Lampen ohne Farbe)"""
+    kann = getattr(haus, 'farbig', None)
+    out, nicht = [], []
+    for name, a in schritte:
+        if not kann or not a.get('color'):
+            out.append((name, a))
+            continue
+        lampen = [g for g in haus.geraete if g.domain == 'light' and (_n(a['name']) in map(_n, g.alle_namen()) if a.get('name') else g.bereich == a.get('area'))]
+        faehig = [kann(g) for g in lampen]
+        if True not in faehig and None not in faehig:
+            if a['color'] == 'white':
+                return [], []  # Weiss geht auch ohne Farbe, das regelt das Modell
+            wo = _im_raum(a.get('area') or '').strip()
+            nicht.append(f"{a['name']} kann keine Farben." if a.get('name') else f'{wo[0].upper() + wo[1:]} kann keine Lampe Farben.' if wo else 'Dort kann keine Lampe Farben.')
+        elif a.get('area') and False in faehig and True in faehig:  # im Raum nur die, die es koennen
+            namen = [g.name for g, x in zip(lampen, faehig) if x]
+            if any(sum(_n(n) in map(_n, g.alle_namen()) for g in haus.geraete) != 1 for n in namen):
+                return [], []
+            out += [(name, {'name': n, 'color': a['color']}) for n in namen]
+        else:
+            out.append((name, a))
+    return out, nicht
+
+
+def ohne_farbe(satz: str, haus) -> str:
+    """„Schlafzimmer Deckenlampe kann keine Farben.“; '' = kein solcher Wunsch dabei"""
+    if schritte := _plan(satz, haus):
+        return ' '.join(dict.fromkeys(_kann_farbe(schritte, haus)[1]))
+    if haus is None or not getattr(haus, 'farbig', None) or satz.strip().endswith('?') or nur_frage(satz) or VERNEINT.search(satz) or len(satz.split()) > 12 or len(_farben(satz)) != 1 or len([x for x in TEILE.split(satz) if x.strip()]) != 1:
+        return ''
+    genannt = [g for g in haus.geraete if any(nennt_raum(satz, x) and _n(x) not in raumnamen(haus) | ALLERWELT for x in g.alle_namen())]
+    return f'{genannt[0].name} kann keine Farben.' if len(genannt) == 1 and haus.farbig(genannt[0]) is False and 'weiss' not in _n(satz).split() else ''
+
+
 def plan(satz: str, haus) -> list[tuple[str, dict]]:
+    """-> alle Schaltungen, die der Satz verlangt und die gehen; [] = das Modell soll entscheiden"""
+    return _kann_farbe(_plan(satz, haus), haus)[0]
+
+
+def _plan(satz: str, haus) -> list[tuple[str, dict]]:
     """-> alle Schaltungen, die der Satz verlangt; [] = das Modell soll entscheiden"""
     satz = ohne_fuellwort(satz)
-    if haus is None or satz.strip().endswith('?') or nur_frage(satz) or VERNEINT.search(satz) or SPIEL.search(satz) or FARBE.search(satz) or len(satz) > 160:
+    if haus is None or satz.strip().endswith('?') or nur_frage(satz) or VERNEINT.search(satz) or SPIEL.search(satz) or len(satz) > 160:
         return []
     if raeume := raeume_schalten(satz, haus):
         return [(richtung(satz), {'area': b, 'domain': ['light']}) for b in raeume]
     teile = [x for x in TEILE.split(satz) if x.strip()]
     if not 1 <= len(teile) <= 4:
         return []
-    richtungen, danach = [], None
+    richtungen, farben, danach, farbe = [], [], None, ''  # farben: fuer „Badlicht und Flurlicht auf Rot“
     for t in reversed(teile):  # „Badlicht und Flurlicht aus“: das Tunwort steht am Ende
         eigene = richtung(t)
         if not eigene and re.search(r'\b(an|aus|ein|ab)\b', t, re.I) and not PROZENT.search(t):
             return []  # an und aus in einem Teil
-        danach = eigene or (None if PROZENT.search(t) else danach)
+        hier = _farben(t)
+        danach, farbe = eigene or (None if PROZENT.search(t) or hier else danach), hier[0] if hier else '' if eigene or PROZENT.search(t) else farbe
         richtungen.insert(0, danach)
+        farben.insert(0, farbe)
     if len(teile) == 1 and (x := _bezug(teile[0], haus, richtungen[0])):
         return x
     out, licht = [], False
-    for t, r in zip(teile, richtungen):
-        x = _teil(t, haus, r, licht, len(teile) == 1, len(teile) == 1 and len(t.split()) <= 4)
+    for t, r, f in zip(teile, richtungen, farben):
+        x = _teil(t, haus, r, licht, len(teile) == 1, len(teile) == 1 and len(t.split()) <= 4, f)
         if not x or x in out:
             return []
         licht = licht or bool(LICHT.search(t))
@@ -179,8 +237,38 @@ def erledigt(satz: str, rufe: list, haus) -> bool:
     return bool(p) and all(x in getan for x in p)
 
 
+def _fenster(satz: str, funde: list[tuple[dict, str]]) -> str | None:
+    """„Welche Fenster sind offen?“ -> Satz aus den Live-Zustaenden; None = das Modell soll antworten"""
+    if len(funde) != 1:
+        return None
+    angaben, ergebnis = funde[0]
+    raum = str(angaben.get('area') or '')
+    try:
+        geraete = yaml.safe_load(json.loads(ergebnis)['data']['result'].split('\n', 1)[1])
+        namen = [str(g['names']).split(', ')[0] for g in geraete]
+        if not geraete or any(g.get('domain') != 'binary_sensor' or (g.get('attributes') or {}).get('device_class') not in ('window', 'opening') or 'fenster' not in _n(g['names']) for g in geraete):
+            return None  # auch Tueren oder Rollos dabei
+        zu = [{'on': False, 'off': True, True: False, False: True}[g.get('state')] for g in geraete]
+        erlaubt = FENSTERFRAGE | set(_n(raum).split()) | (set(_n(geraete[0]['names']).split()) if len(geraete) == 1 else set())
+    except (ValueError, KeyError, IndexError, TypeError, yaml.YAMLError):
+        return None  # auch: ein Fenster meldet sich nicht
+    if any(w not in erlaubt for w in _n(satz).split()) or not {'offen', 'geoeffnet', 'auf', 'zu', 'geschlossen'} & set(_n(satz).split()):
+        return None
+    offen = [n for n, x in zip(namen, zu) if not x]
+    if len(namen) == 1:
+        return f'{namen[0]} ist {"offen" if offen else "zu"}.'
+    if not offen:
+        wo = _im_raum(raum).strip() if raum else ''
+        return f'{wo[0].upper() + wo[1:]} sind alle Fenster zu.' if wo else 'Alle Fenster sind zu.' if not raum else None
+    if len(offen) == len(namen) > 4 and not raum:
+        return 'Alle Fenster sind offen.'
+    return f'{offen[0]} ist offen.' if len(offen) == 1 else f'Offen sind {", ".join(offen[:-1])} und {offen[-1]}.'
+
+
 def antwort(satz: str, funde: list[tuple[dict, str]]) -> str | None:
     """Einfache Messwerte und „Wo ist …?“ aus den Live-Zustaenden vorlesen; None = das Modell soll formulieren"""
+    if arten_im_satz(satz) == ['fenster']:
+        return _fenster(satz, funde)
     gefragt = {w for a, _ in funde for k in ('area', 'name') for w in _n(str(a.get(k) or '')).split()}  # getippt steht der Raum oft klein: „temperatur im büro“
     if any(_n(w) not in FRAGEND | gefragt for w in re.findall(r'\b[a-zäöüß]\w*', satz)):
         return None

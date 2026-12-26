@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from .autokorrektur import _n
+from .verhoert import _klang, verbessert
 from .wahrheit import nur_frage
 
 LOG = logging.getLogger('nexus_kern')
@@ -67,6 +68,13 @@ class Lernen:
     def __init__(self, datei: Path | None):
         self.datei = datei
         self.eintraege: list[dict] = []
+        self.worte: list[dict] = []  # verhoerte Namen: {id, gehoert, gemeint, mal, noetig, genutzt}
+        self.woerter_datei = datei.with_name('verhoerer.json') if datei else None
+        self.voriger: dict[str, tuple] = {}
+        try:
+            self.worte = [w for w in json.loads(self.woerter_datei.read_text()) if {'id', 'gehoert', 'gemeint', 'mal', 'noetig'} <= set(w)] if datei else []
+        except (OSError, ValueError, TypeError):
+            pass
         self.letzte: dict[str, dict] = {}  # je Raum die vorige Runde, nur im Arbeitsspeicher
         try:
             d = json.loads(datei.read_text()) if datei else []
@@ -75,18 +83,49 @@ class Lernen:
             pass
 
     def _speichern(self) -> None:
-        if not self.datei:
+        self._schreiben(self.datei, self.eintraege)
+
+    @staticmethod
+    def _schreiben(datei: Path | None, inhalt: list) -> None:
+        if not datei:
             return
         try:
-            neu = self.datei.with_suffix('.neu')
+            neu = datei.with_suffix('.neu')
             neu.touch(mode=0o600)
-            neu.write_text(json.dumps(self.eintraege, ensure_ascii=False))
-            neu.replace(self.datei)
+            neu.write_text(json.dumps(inhalt, ensure_ascii=False))
+            neu.replace(datei)
         except OSError as e:
             LOG.warning('Gelerntes konnte nicht gespeichert werden: %s', e)
 
+    # ---------- Verhoerte Namen ----------
+    def bekannte(self) -> dict[str, str]:
+        return {_klang(w['gehoert']): w['gemeint'] for w in self.worte if w['mal'] >= w['noetig']}
+
+    def wort(self, gehoert: str, gemeint: str, noetig: int) -> None:
+        """Vom Nutzer richtiggestellt. War es beim letzten Mal etwas anderes, zaehlt es neu, und die Box fragt weiter nach."""
+        self.voriger.clear()
+        if ZUGANG.search(_n(gemeint)):
+            return
+        alt = next((w for w in self.worte if _klang(w['gehoert']) == _klang(gehoert)), None)
+        if alt and alt['gemeint'] == gemeint:
+            alt['mal'] += 1
+        elif alt:
+            alt.update(gemeint=gemeint, mal=1, noetig=3)
+        else:
+            self.worte = [*self.worte, {'id': uuid.uuid4().hex[:12], 'gehoert': gehoert[:80], 'gemeint': gemeint[:80], 'mal': 1, 'noetig': noetig}][-MAX:]
+        self._schreiben(self.woerter_datei, self.worte)
+
+    def nochmal(self, satz: str, raum: str, haus) -> None:
+        """Sagt jemand gleich danach denselben Satz mit dem richtigen Namen, war der erste verhoert"""
+        vor, self.voriger[raum] = self.voriger.get(raum), (satz, time.time())
+        if vor and time.time() - vor[1] <= FENSTER and (v := verbessert(vor[0], satz, haus)):
+            self.wort(*v, noetig=2)
+
     def loeschen(self, kennung: str | None = None) -> None:
         self.eintraege = [e for e in self.eintraege if kennung and e['id'] != kennung]
+        self.worte = [w for w in self.worte if kennung and w['id'] != kennung]
+        self.voriger.clear()
+        self._schreiben(self.woerter_datei, self.worte)
         self.letzte.clear()
         self._speichern()
 
@@ -167,5 +206,6 @@ class Lernen:
             art = {'HassTurnOn': 'an/auf', 'HassTurnOff': 'aus/zu'}.get(a['name'].split('__')[-1], '')
             typ = x.get('domain') or []
             return f"{x.get('name') or x.get('area')}{'' if x.get('name') else ' (' + (typ if isinstance(typ, str) else ', '.join(typ) or 'alles') + ')'} {art}{wert}".strip()
-        return [{'id': e['id'], 'satz': e['satz'], 'raum': e['raum'], 'gemeint': ', '.join(map(text, e['aufrufe'])),
+        worte = [{'id': w['id'], 'satz': w['gehoert'], 'raum': 'alle Räume', 'gemeint': w['gemeint'] + ('' if w['mal'] >= w['noetig'] else f" (noch unsicher, {w['mal']} von {w['noetig']})"), 'genutzt': 0} for w in reversed(self.worte)]
+        return worte + [{'id': e['id'], 'satz': e['satz'], 'raum': e['raum'], 'gemeint': ', '.join(map(text, e['aufrufe'])),
                  'genutzt': e.get('genutzt', 0)} for e in reversed(self.eintraege)]

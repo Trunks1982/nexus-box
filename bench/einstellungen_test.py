@@ -57,7 +57,7 @@ async def main():
         r = await c.post('/v1/chat/completions', json={'messages': [
             {'role': 'system', 'content': system_text('Küche')}, *[m for i in range(6) for m in (
                 {'role': 'user', 'content': f'alt {i}'}, {'role': 'assistant', 'content': 'Gut.'})],
-            {'role': 'user', 'content': 'Erzähl etwas'}], 'tools': TOOLS + [TIMER, SKRIPT]})
+            {'role': 'user', 'content': 'Sag etwas'}], 'tools': TOOLS + [TIMER, SKRIPT]})
         a = gesendet[n]
         return r.json()['choices'][0]['message']['content'], a['messages'], [t['function']['name'] for t in a['tools']]
     text, msgs, namen = await frage()
@@ -69,6 +69,8 @@ async def main():
     r = await setze({'laenge': 'kurz', 'anweisung': ' Sprich wie ein Pirat. ', 'verlauf': 0, 'aus': ['timer', 'script__kaffee', 'intent__HassTurnOn']})
     ok('gespeichert', r.status_code == 200 and r.json()['werte']['anweisung'] == 'Sprich wie ein Pirat.')
     ok('An/Aus bleibt immer', r.json()['werte']['aus'] == ['script__kaffee', 'timer'])
+    from nexus_kern.logik import satzgrenze
+    ok('Geschichte und Doppelfrage duerfen laenger sein', [satzgrenze(s, 2) for s in ('Erzähl mir eine Geschichte', 'Wie spät ist es und wie warm ist es?', 'Licht an')] == [8, 3, 2])
     text, msgs, namen = await frage()
     ok('kurz 2 Saetze', text.count('.') == 2)
     ok('Anweisung kommt an', 'Pirat' in msgs[0]['content'])

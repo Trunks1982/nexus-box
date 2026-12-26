@@ -25,7 +25,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
-from . import protokoll, technik, umzug
+from . import protokoll, technik, umzug, verhoert
 from .logik import Kern, Regeln, _text
 from .einrichtung import Einrichtung, Problem, dienstname
 from .einstellungen import PROMPT, LAENGEN, Einstellungen
@@ -34,6 +34,7 @@ from .lernen import Lernen
 from .melden import Melder
 from .modelle import Modelle, karte_lesen
 from .neuheiten import Neuheiten
+from .satelliten import Satelliten
 from .suche import Suche
 from .hoeren import NAME as PARAKEET, Hoeren
 from .updates import Updates, selbsttest
@@ -54,6 +55,7 @@ if not API_KEY and os.environ.get('NEXUS_OHNE_SCHLUESSEL') != '1':
 
 kern = Kern(Regeln.laden(REGELN), LLM_URL)
 kern.sparsam = os.environ.get('NEXUS_PROZESSOR') == '1'
+kern.ohne_modell = True
 if os.environ.get('NEXUS_DATEN'):
     kern.merkdatei = Path(os.environ['NEXUS_DATEN']) / 'geraeteliste.json'
 
@@ -67,6 +69,8 @@ TTS_PORT = int(os.environ.get('NEXUS_TTS_PORT', '0'))
 hoeren = None
 if STT_PORT:
     hoeren = Hoeren(Path(os.environ['NEXUS_DATEN']) / 'hoeren.json' if os.environ.get('NEXUS_DATEN') else None, Path(os.environ.get('NEXUS_MODELL_ORDNER', '/models')))
+    hoeren.namen = lambda: [*kern.haus.bereiche, *(n for g in kern.haus.geraete for n in g.alle_namen())] if kern.haus else []
+    hoeren.berichtigen = lambda text: verhoert.berichtigen(text, kern.haus, kern.lernen.bekannte() if kern.lernen and kern.e.werte['lernen'] else None)
     stimmen = kern.stimmen = Stimmen(os.environ.get('NEXUS_STIMM_MODELL', '/app/stimme.onnx'),
                                      Path(os.environ.get('NEXUS_DATEN', '/daten')) / 'stimmen.json')
 
@@ -83,6 +87,9 @@ kern.lernen = Lernen(Path(os.environ['NEXUS_DATEN']) / 'gelernt.json' if os.envi
 
 
 kern.zuhause = Zuhause(Path(os.environ['NEXUS_DATEN']) / 'zuhause.json' if os.environ.get('NEXUS_DATEN') else None)
+
+
+satelliten = Satelliten(Path(os.environ['NEXUS_DATEN']) / 'satelliten.json' if os.environ.get('NEXUS_DATEN') else None, kern.zuhause, stimmen, hoeren, STT_PORT)
 
 
 if os.environ.get('NEXUS_SUCHE'):
@@ -130,6 +137,7 @@ async def lebenszyklus(_app):
             await kern.aufwaermen()
     warm = asyncio.create_task(vorbereiten())
     kern.zuhause.starten()
+    satelliten.starten()
     nachsehen = asyncio.create_task(updates.taeglich(lambda: kern.e.werte['update_suche']))
     stt = None
     if stimmen:
@@ -137,6 +145,7 @@ async def lebenszyklus(_app):
                      else vermittler(stimmen, STT_PORT, STT_ZIEL, hoeren))
         parakeet = asyncio.create_task(hoeren.bereitstellen() if not hardware or hardware.karte else asyncio.sleep(0))  # vor der Kartenwahl nichts laden
     yield
+    await satelliten.stoppen()  # Sprachgeraete zurueck an Home Assistant, sonst waeren sie stumm
     if stt:
         stt.close()
         parakeet.cancel()
@@ -382,6 +391,55 @@ async def zuhause_trennen():
 @app.get('/geraete')
 async def geraete_lesen():
     return {'verbunden': kern.zuhause.bereit, 'liste': kern.zuhause.geraete(kern.haus)}
+
+
+# ---------------- Sprachgeraete direkt verbinden ----------------
+@app.get('/satelliten')
+async def satelliten_lesen():
+    return await satelliten.liste()
+
+
+async def _satelliten(tun):
+    try:
+        x = tun()
+        if asyncio.iscoroutine(x):
+            await x
+    except Fehler as e:
+        return JSONResponse({'error': {'message': str(e)}}, status_code=409)
+    except Exception as e:  # noqa: BLE001
+        LOG.warning('Sprachgeraete: %r', e)
+        return JSONResponse({'error': {'message': 'Das hat nicht geklappt. Ist Home Assistant erreichbar?'}}, status_code=502)
+    return await satelliten.liste()
+
+
+async def _angaben(request: Request) -> dict:
+    try:
+        d = await request.json()
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+@app.post('/satelliten')
+async def satellit_verbinden(request: Request):
+    d = await _angaben(request)
+    return await _satelliten(lambda: satelliten.verbinden(d.get('eintrag'), d.get('adresse'), d.get('schluessel')))
+
+
+@app.put('/satelliten')
+async def satelliten_pause(request: Request):
+    d = await _angaben(request)
+    return await _satelliten(lambda: satelliten.pause(d.get('pause')))
+
+
+@app.delete('/satelliten/gelernt')
+async def satelliten_vergessen():
+    return await _satelliten(satelliten.vergessen)
+
+
+@app.delete('/satelliten/{eintrag}')
+async def satellit_trennen(eintrag: str):
+    return await _satelliten(lambda: satelliten.trennen(eintrag))
 
 
 # ---------------- Neustart ----------------

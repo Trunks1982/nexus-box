@@ -152,9 +152,36 @@ async def main():
                        'Mach im Wohnzimmer alle Lichter aus': [(AUS_, W)], 'Ventilator ausschalten': [(AUS_, {'name': 'Ventilator'})], 'Schalte das Licht aus': [(AUS_, {'area': 'Küche', 'domain': ['light']})]}.items():
         ok(f'versteht „{satz}“ {P(satz)}', P(satz) == soll)
     for satz in ('Mach das Garagentor zu', 'Haustür aufschließen', 'Rollo im Wohnzimmer zu', 'Ist das Badlicht aus?', 'Mach das Badlicht nicht aus', 'Badlicht in 5 Minuten aus', 'Badlicht aus, wenn ich gehe', 'Stehlampe aus',
-                 'Badlicht rot', 'Spiel Musik im Badezimmer an', 'Fernseher aus', 'Alles aus', 'Heizung im Badezimmer aus', 'Licht im Flur aus und das Rollo im Schlafzimmer zu', 'Badlicht an aus', 'Mach alle Lichter außer Badlicht aus',
+                 'Badlicht warmweiß', 'Badlicht rot 50 Prozent', 'Badlicht rot aus', 'Badlicht rot blau', 'Ventilator rot', 'Badlicht hellblau', 'Badlicht bunt', 'Ist das Badlicht rot', 'Badlicht nicht rot', 'Spiel Musik im Badezimmer an', 'Fernseher aus', 'Alles aus', 'Heizung im Badezimmer aus', 'Licht im Flur aus und das Rollo im Schlafzimmer zu', 'Badlicht an aus', 'Mach alle Lichter außer Badlicht aus',
                  'Badlicht auf 500 Prozent', 'Erinnere mich, das Badlicht auszuschalten', 'Badezimmer war es.', 'Licht im Keller aus', 'Mach das Badlicht heller', 'Badlicht für 10 Minuten an', 'Das Licht im Badezimmer war heute lange an'):
         ok(f'ueberlaesst dem Modell „{satz}“ {P(satz)}', P(satz) == [])
+    F_ = lambda n, c: ('HassLightSet', {'name': n, 'color': c})
+    for satz, soll in {'Badlicht rot': [F_('Badlicht', 'red')], 'Mach das Licht im Arbeitszimmer blau.': [F_('Bürolampe', 'blue')], 'Stell die Leselampe auf die Farbe Grün': [F_('Leselampe', 'green')],
+                       'Schalte das Licht im Arbeitszimmer aus und das Badlicht auf Grün.': [(AUS_, {'name': 'Bürolampe'}), F_('Badlicht', 'green')], 'Badlicht und Flurlicht auf Rot': [F_('Badlicht', 'red'), F_('Flurlicht', 'red')],
+                       'Badlicht rot und Flurlicht an': [F_('Badlicht', 'red'), (AN_, {'name': 'Flurlicht'})], 'Badlicht an und Flurlicht rot': [(AN_, {'name': 'Badlicht'}), F_('Flurlicht', 'red')],
+                       'Mach das Licht im Wohnzimmer lila': [('HassLightSet', {**W, 'color': 'purple'})]}.items():
+        ok(f'Farbe „{satz}“ {P(satz)}', P(satz) == soll)
+    # nur manche Lampen koennen Farben
+    FB = haus(); FB.farbig = lambda g: {'Badlicht': True, 'Leselampe': True}.get(g.name, False)
+    ok('Farbe geht', P('Badlicht rot', FB) == [F_('Badlicht', 'red')] and direkt.ohne_farbe('Badlicht rot', FB) == '')
+    ok('Farbe geht nicht', P('Flurlicht rot', FB) == [] and direkt.ohne_farbe('Flurlicht rot', FB) == 'Flurlicht kann keine Farben.' and direkt.ohne_farbe('Mach das Flurlicht doch mal schön rot', FB) == 'Flurlicht kann keine Farben.')
+    ok(f'im Raum nur die Farblampen {P("Mach das Licht im Wohnzimmer rot", FB)}', P('Mach das Licht im Wohnzimmer rot', FB) == [F_('Leselampe', 'red')])
+    ok('Raum ohne Farblampe', direkt.ohne_farbe('Mach das Licht in der Küche rot', FB) == 'Küchenlicht kann keine Farben.')
+    KF = haus(); KF.farbig = lambda g: False; ok(f'mehrere ohne Farbe {direkt.ohne_farbe("Mach das Licht im Wohnzimmer rot", KF)}', direkt.ohne_farbe('Mach das Licht im Wohnzimmer rot', KF) == 'Im Wohnzimmer kann keine Lampe Farben.')
+    ok('halb machbar', P('Badlicht rot und Flurlicht blau', FB) == [F_('Badlicht', 'red')] and direkt.ohne_farbe('Badlicht rot und Flurlicht blau', FB) == 'Flurlicht kann keine Farben.')
+    ok('weiss und Fragen: Modell', P('Flurlicht weiß', FB) == [] and direkt.ohne_farbe('Flurlicht weiß', FB) == '' and direkt.ohne_farbe('Ist das Flurlicht rot?', FB) == '' and direkt.ohne_farbe('Flurlicht an', FB) == '')
+    FB.farbig = lambda g: None; ok('unbekannt: wie bisher', P('Flurlicht rot', FB) == [F_('Flurlicht', 'red')] and direkt.ohne_farbe('Flurlicht rot', FB) == '')
+    ZL = haus(); next(g for g in ZL.geraete if g.name == 'Flurlicht').name = 'Flur Deckenlampe'
+    for satz, soll in {'Flurdeckenlampe aus': 'Flur Deckenlampe aus', 'Flurdecken, Lampe an und Badlicht aus.': 'Flur Deckenlampe an und Badlicht aus.', 'Badlicht of road.': 'Badlicht auf rot.', 'Flur Deckenlampe an': 'Flur Deckenlampe an',
+                       'Spiel Road to Hell': 'Spiel Road to Hell', 'Was heißt road?': 'Was heißt road?', 'Licht im Flur, Decken Lampe': 'Licht im Flur Deckenlampe'}.items():
+        ok(f'Name „{satz}“ {s.verstanden(satz, ZL)}', s.verstanden(satz, ZL) == soll)
+    ne = lambda satz, a: s.nichts_erfinden('HassLightSet', a, satz, H)
+    ok('nichts erfinden', ne('Badlicht an und Flurlicht aus', {'name': 'Badlicht', 'color': 'red', 'brightness': 100}) == (AN_, {'name': 'Badlicht'}) and ne('Badlicht an und Flurlicht aus', {'name': 'Flurlicht', 'color': 'red'}) == (AUS_, {'name': 'Flurlicht'}))
+    ok('Modell darf waehlen', all(ne(x, {'name': 'Badlicht', 'color': 'orange'})[0] == 'HassLightSet' for x in ('Mach das Badlicht gemütlich', 'Badlicht rot an', 'Badlicht heller', 'Badlicht wie im Kino')))
+    ZI = haus(); ZI.bereiche = ['Badezimmer', 'Schlafzimmer', 'Wohnzimmer', 'Kinderzimmer', 'Büro', 'Küche']; ZI.geraete = []
+    for wort, soll in {'Stafzimmer': 'Schlafzimmer', 'Strafzimmer': 'Schlafzimmer', 'Schafzimmer': 'Schlafzimmer', 'Wadezimmer': 'Badezimmer', 'Kinnerzimmer': 'Kinderzimmer', **{x: x for x in (
+            'Gästezimmer', 'Gastzimmer', 'Esszimmer', 'Arbeitszimmer', 'Schulzimmer', 'Nähzimmer', 'Musikzimmer', 'Spielzimmer', 'Wartezimmer', 'Herrenzimmer', 'Hobbyzimmer', 'Bügelzimmer', 'Badezimmer')}}.items():
+        ok(f'verhoert „{wort}“ {s.verstanden(f"Licht im {wort} an", ZI)}', s.verstanden(f'Licht im {wort} an', ZI) == f'Licht im {soll} an')
     Z = haus(); next(g for g in Z.geraete if g.name == 'Leselampe').aliase += ['Wohnzimmer', 'S Zimmer Lampe']
     ok('Lampe heisst wie der Raum', P('Licht im Wohnzimmer aus', Z) == [(AUS_, W)] and P('Leselampe aus', Z) == [(AUS_, {'name': 'Leselampe'})] and s.genuegt(AUS_, 'Leselampe', 'Licht im Wohnzimmer aus', Z) is None)
     next(g for g in Z.geraete if g.name == 'Fernseher').aliase += ['im Arbeitszimmer']
@@ -182,6 +209,14 @@ async def main():
     ok('Warmwasser', direkt.antwort('Wie ist die Warmwassertemperatur?', [({'name': 'Warmwassertemperatur'}, z('Warmwassertemperatur', 'sensor', '45.1', device_class='temperature', unit_of_measurement='°C'))]) == 'Die Warmwassertemperatur beträgt 45,1 Grad.')
     ok('auch im Gespraech gilt der eigene Raum', P('Schalte das Licht aus', IM) == P('Schalte das Licht aus', H) != [])
     t1, t2 = [({'area': r_, 'domain': ['sensor']}, z('Fühler', 'sensor', w, device_class='temperature', unit_of_measurement='°C')) for r_, w in (('Schlafzimmer', '21.08'), ('Badezimmer', '20.0'))]
+    fe = lambda raum, *x: [({'area': raum} if raum else {'domain': ['binary_sensor']}, json.dumps({'data': {'result': 'Live Context: x\n' + json.dumps([{'names': n, 'domain': 'binary_sensor', 'state': w, 'attributes': {'device_class': k}} for n, w, k in x])}}))]
+    A = lambda satz, *x: direkt.antwort(satz, fe(*x))
+    zu1, zu2, auf1, auf2 = ('Fenster Bad', 'off', 'window'), ('Fenster Flur', 'off', 'window'), ('Fenster Küche', 'on', 'window'), ('Fenster Büro', 'on', 'window')
+    ok('Fenster zu', all(A(x, '', zu1, zu2) == 'Alle Fenster sind zu.' for x in ('Welche Fenster sind geöffnet?', 'Sind irgendwo Fenster geöffnet.', 'Sind alle Fenster zu?', 'Ist noch ein Fenster offen?')))
+    ok('Fenster offen', A('Welche Fenster sind offen?', '', zu1, auf1) == 'Fenster Küche ist offen.' and A('Sind alle Fenster geschlossen?', '', auf1, zu1, auf2) == 'Offen sind Fenster Küche und Fenster Büro.')
+    ok('Fenster im Raum', A('Ist im Badezimmer ein Fenster offen?', 'Badezimmer', zu1, zu2) == 'Im Badezimmer sind alle Fenster zu.' and A('Ist das Fenster im Badezimmer zu?', 'Badezimmer', zu1) == 'Fenster Bad ist zu.')
+    ok('Fenster: sonst das Modell', A('Welche Fenster sind offen?', '', zu1, ('Fenster Flur', 'unavailable', 'window')) is None and A('Welche Fenster sind offen?', '', zu1, ('Kellertür', 'on', 'opening')) is None
+       and A('Welche Fenster sind gekippt?', '', zu1, zu2) is None and A('Welche Fenster sind seit gestern offen?', '', zu1, zu2) is None and A('Welche Fenster gibt es?', '', zu1, zu2) is None and A('Sind Fenster auf der Südseite offen?', '', zu1, zu2) is None)
     p1, p2 = ({'name': 'Alex'}, z('Alex', 'person', 'home')), ({'name': 'Kim'}, z('Kim', 'person', 'not_home'))
     ok('Temperatur', direkt.antwort('Temperatur im Schlafzimmer.', [t1]) == 'Im Schlafzimmer sind es 21,1 Grad.' and direkt.antwort('Wie warm ist es im Schlafzimmer und Badezimmer?', [t1, t2]) == 'Im Schlafzimmer sind es 21,1 Grad und im Badezimmer 20 Grad.')
     ok('Personen daheim', direkt.antwort('Wo ist Alex?', [p1]) == 'Alex ist zu Hause.' and direkt.antwort('Wo ist Alex und Kim?', [p1, p2]) is None)
@@ -275,6 +310,27 @@ async def main():
         f = a['tool_calls'][0]; schritte.append((f['function']['name'].split('__')[-1], json.loads(f['function']['arguments'])))
         m += [a, {'role': 'tool', 'tool_call_id': f['id'], 'content': json.dumps(treffer if len(schritte) == 1 else {'data': {'success': True}, 'error': False})}]
     ok(f'Musik ohne Modell {schritte} {a}', [x[0] for x in schritte] == ['search_media', 'play_media'] and all(x[1]['player_area'] == 'Badezimmer' for x in schritte) and schritte[1][1]['media_content_id'] == 'radiobrowser://radio/1' and a['content'] == 'Radio Beispiel läuft.')
+    # Mit Grafikkarte: klare Befehle auch ohne Modell, alles andere kommt unveraendert beim Modell an
+    k2 = Kern(Regeln.laden(WURZEL / 'kern/regeln.yaml'), 'http://x'); k2.ohne_modell, gefragt = True, []
+    async def modell(ziel, anfrage, *a, **w):
+        gefragt.append(anfrage['messages'][-1]['content'].split('\n')[0] if anfrage['messages'][-1]['role'] == 'user' else '')
+        return httpx.Response(200, json={'choices': [{'message': {'role': 'assistant', 'content': 'Das weiß ich nicht.'}}]}, request=httpx.Request('POST', 'http://x'))
+    k2._llm = modell
+    async def karte(satz, *davor, werkzeuge=h.TOOLS):
+        gefragt.clear(); m, getan = [{'role': 'system', 'content': h.system_text('Badezimmer')}, *davor, {'role': 'user', 'content': satz}], []
+        for _ in range(3):
+            a = (await k2.verarbeiten({'messages': m, 'tools': werkzeuge}))['choices'][0]['message']
+            if not a.get('tool_calls'): break
+            m.append(a)
+            for t in a['tool_calls']:
+                e, g = h.ausfuehren(t['function']['name'], json.loads(t['function']['arguments'])); getan += g
+                m.append({'role': 'tool', 'tool_call_id': t['id'], 'content': e})
+        return getan, len(gefragt), a.get('content')
+    davor = [{'role': 'user', 'content': 'Licht in der Küche an'}, {'role': 'assistant', 'content': 'Das Licht ist an.'}]
+    for satz, d_, n in (('Licht aus.', [], 1), ('Licht aus.', davor, 1), ('licht in der küche an', [], 1), ('Licht im Wadezimmer an', [], 1), ('Badlicht aus und Küchenlicht an', [], 2)):
+        x = await karte(satz, *d_); ok(f'Karte ohne Modell: {satz} {x}', len(x[0]) == n and x[1] == 0 and x[2])
+    for satz in ('Mach das Garagentor zu', 'Mir ist es zu dunkel', 'Spiel Radio Beispiel ab', 'Schließ die Haustür auf', 'Mach das Licht nicht an', 'Was ist im Wadezimmer los'):
+        x = await karte(satz, werkzeuge=MT); ok(f'Karte: Modell entscheidet, Satz unveraendert: {satz} {x} {gefragt}', not x[0] and x[1] >= 1 and gefragt[0].startswith(satz))
     print(f'Sparsam: {gut}/{alle} richtig')
     sys.exit(gut != alle)
 asyncio.run(main())

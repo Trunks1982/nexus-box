@@ -250,6 +250,7 @@ async def main():
 
     # ganzer Weg durch den Kern mit nachgebautem Modell
     kern, gesendet = server.kern, []
+    kern.ohne_modell = False  # hier geht es um den Weg ueber das Modell, die Abkuerzung prueft sparsam_test.py
     antworten = []
 
     class Modell:

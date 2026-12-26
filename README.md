@@ -23,7 +23,7 @@ Beides findet man später unter *System* wieder, zum Beispiel nach dem Einbau ei
 Braucht den Treiber ab Version 570 und das *NVIDIA Container Toolkit*. Bei Treibern vor 580 nimmt die Box von selbst eine ältere, passende Spracherkennung. Fehlt etwas davon, merkt die Box das gleich nach der Auswahl und zeigt den passenden Befehl zum Kopieren. Er startet `treiber.sh` aus diesem Projekt und installiert beides (Ubuntu und Verwandte, Debian 12/13, Fedora, Nobara, Arch) und fragt vorher.
 
 ### Ohne Grafikkarte
-Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Nur bei dieser Auswahl gelten zusätzliche Regeln, die typische Fehler des kleinen Modells abfangen, zum Beispiel erfundene Stockwerke oder doppeltes Schalten. Klare Befehle und Fragen wie „Licht im Büro an“ oder „Temperatur im Schlafzimmer“ versteht die Box dort selbst, ohne Sprachmodell: Auf einem Ryzen 5 9600 (6 Kerne) war so ein Befehl samt Hören in 0,2 Sekunden erledigt. Alles andere geht an das Sprachmodell und dauert einige Sekunden. Von 118 Testsätzen führte die Box im letzten Lauf 114 richtig aus. Ein Teil der Sätze diente auch zum Verbessern. Bei allem, was an das Sprachmodell geht, ist die Box mit Grafikkarte schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
+Die Box nimmt dann ein kleineres Sprachmodell (Qwen3.5 2B). Nur bei dieser Auswahl gelten zusätzliche Regeln, die typische Fehler des kleinen Modells abfangen, zum Beispiel erfundene Stockwerke oder doppeltes Schalten. Klare Befehle und Fragen wie „Licht im Büro an“ oder „Temperatur im Schlafzimmer“ versteht die Box selbst, ohne Sprachmodell (auch mit Grafikkarte): Auf einem Ryzen 5 9600 (6 Kerne) war so ein Befehl samt Hören in 0,2 Sekunden erledigt. Alles andere geht an das Sprachmodell und dauert einige Sekunden. Von 118 Testsätzen führte die Box im letzten Lauf 114 richtig aus. Ein Teil der Sätze diente auch zum Verbessern. Bei allem, was an das Sprachmodell geht, ist die Box mit Grafikkarte schneller und genauer. Empfohlen sind mindestens 8 GB Arbeitsspeicher.
 
 ### Was die Box selbst entscheidet
 Sie liest Treiber und Speicher der Karte aus und probiert, ob Whisper dort wirklich rechnet. Danach nimmt sie die beste Aufteilung, die läuft:
@@ -35,7 +35,7 @@ Bei Intel-Grafik lässt sich der Speicher nicht auslesen, dort zählt nur die Pr
 
 ### Spracherkennung wählen
 Unter *Modell* stehen zwei zur Auswahl, der Wechsel geht im laufenden Betrieb:
-- **[Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** von NVIDIA ist voreingestellt. Es läuft immer auf dem Prozessor und braucht keine NVIDIA-Karte. Auf einem Ryzen 5 9600 brauchte es im Test 0,1 statt rund 2 Sekunden je Satz und machte bei 16 künstlich gesprochenen Sätzen nicht mehr Fehler als Whisper (medium). Es lädt einmalig 0,7 GB herunter und braucht etwa 1 GB Arbeitsspeicher. Es erkennt die Sprache selbst, sie lässt sich nicht festlegen.
+- **[Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)** von Moondream, eine Weiterentwicklung von NVIDIAs Parakeet v3, ist voreingestellt. Es läuft immer auf dem Prozessor und braucht keine NVIDIA-Karte. Auf einem Ryzen 5 9600 brauchte der Vorgänger v3 im Test 0,1 statt rund 2 Sekunden je Satz und machte bei 16 künstlich gesprochenen Sätzen nicht mehr Fehler als Whisper (medium). Es lädt einmalig 0,7 GB herunter und braucht etwa 1 GB Arbeitsspeicher. Es erkennt die Sprache selbst, sie lässt sich nicht festlegen.
 - **Whisper** läuft je nach Rechner auf der Grafikkarte oder dem Prozessor.
 
 Whisper bleibt immer bereit. Es hört zu, solange Parakeet noch lädt, nicht startet oder zu wenig Arbeitsspeicher frei ist. Wer selbst Whisper wählt, behält es auch nach Updates.
@@ -69,6 +69,8 @@ Wer lieber alles von Hand macht:
 - **Übersicht:** Läuft alles, und wie schnell? Dazu Speicher, Auslastung und Stromverbrauch der Grafikkarte (AMD und NVIDIA)
 - **Geräte:** alle freigegebenen Geräte mit Zustand und Uhrzeit der letzten Änderung (braucht die Live-Verbindung)
 - **Stimmen:** anlernen, löschen, Strenge der Erkennung
+- **Sprachgeräte:** Geräte direkt mit der Box verbinden (siehe unten)
+- **Gelerntes:** was die Box sich aus Verbesserungen gemerkt hat, einzeln löschbar
 - **Antworten:** Länge, schnelle Bestätigung, Grundanweisung, eigene Anweisung, Gedächtnis im Gespräch
 - **Fähigkeiten:** Timer, Musik, Kalender, Skripte usw. ausschalten. Freigaben selbst werden nur in Home Assistant vergeben.
 - **Modell:** Sprachmodell wechseln. Zur Auswahl steht, was als `.gguf` im Volume `modelle` der Box liegt (zum Beispiel `docker compose cp modell.gguf kern:/models/`, danach die Box neu starten).
@@ -86,6 +88,20 @@ Auf der Einstellungsseite unter *System* bei *Sicherung und Umzug*: *Herunterlad
 ## Ist die Box langsam?
 Die Seite *Protokoll* zeigt die letzten 100 Anfragen mit allen Schritten: Sprache verstehen, Einlesen, Formulieren, Internetsuche, Ausführen in Home Assistant. Nach fünf Anfragen steht oben, was im Mittel am längsten dauert und was helfen könnte.
 *Bericht herunterladen* speichert Zeiten, Schritte und Angaben zum Rechner (Prozessor, Speicher, Karte, Modell) in einer Datei. Sätze, Antworten, Gerätenamen und Adressen sind nicht enthalten, eigene Skripte stehen nur als „eigenes Werkzeug“ darin. Verschickt wird nichts, die Datei kann man einer Meldung auf [GitHub](https://github.com/Trunks1982/nexus-box/issues) beilegen.
+
+## Autokorrektur
+Kommt ein Name falsch an, vergleicht die Box ihn mit den Räumen und Geräten aus dem eigenen Home Assistant. Es muss nichts eingetragen werden.
+- **Eindeutig:** „Mach Büro Rolloff zu“ wird zu „Mach Büro Rollo zu“. Dabei zählt auch, was möglich ist: Schließen lässt sich ein Rollo, keine Lampe.
+- **Unklar:** Die Box fragt nach, zum Beispiel „Meinst du das Schlafzimmer oder das Kinderzimmer?“, und führt nach der Antwort den ganzen Satz aus.
+- **Dazulernen** (ab Werk aus, unter *Gelerntes* einschalten): Beantwortete Nachfragen und gleich danach richtig wiederholte Sätze merkt sie sich, je nach Fall nach ein- oder zweimal. Türen, Tore und Schlösser lernt sie nie. Gelernte Namen liegen nur auf diesem Rechner und sind noch nicht Teil der Sicherung.
+- Im Versuch mit drei erfundenen Häusern und absichtlich schlechtem, künstlich gesprochenem Ton stieg die Zahl richtiger Sätze von 46 auf 54 von 132, keiner wurde schlechter. Mit echten Stimmen ist bisher nur wenig getestet.
+- Geht nur auf Deutsch. Geräte sollten in Home Assistant so heißen, wie man sie ausspricht.
+
+## Sprachgeräte direkt verbinden (optional)
+Auf der Seite *Sprachgeräte* lassen sich Geräte, die über ESPHome in Home Assistant eingebunden sind, direkt mit der Box verbinden. Sie merkt dann selbst, wann der Satz zu Ende ist, und legt schneller los. Getestet mit Satellite1 und Home Assistant Voice PE.
+- Nötig sind die Live-Verbindung und der Schlüssel des Geräts. Er liegt unverschlüsselt in `satelliten.json` im Volume `kern-daten`.
+- Musik, Schalter und der gewählte Sprachassistent bleiben in Home Assistant. Timer am Gerät klingeln vermutlich nicht, solange es direkt verbunden ist.
+- *Trennen* gibt das Gerät an Home Assistant zurück.
 
 ## Stimmen erkennen (optional)
 Auf der Einstellungsseite unter *Stimmen* einen Namen eingeben, *Anlernen* klicken und am Sprachgerät sechs Sätze sagen. Danach weiß die Box, wer spricht, zum Beispiel bei „Was steht bei mir morgen an?“. Voraussetzung: Der Assistent in Home Assistant benutzt die Spracherkennung dieser Box (Port 10300).
@@ -162,6 +178,6 @@ Erst nach dem Klick auf *Eintragen*, und nur, was noch fehlt: zweimal *Wyoming*,
 Wenn dir die Box gefällt: [Spenden über PayPal](https://www.paypal.com/donate/?hosted_button_id=H94LZRQW9PFQ4)
 
 ## Lizenz
-[MIT](LICENSE). Die Programme und Modelle, die die Box herunterlädt, haben eigene Lizenzen; das Sprachmodell zeigt seine auf der Seite *Technik*. Parakeet TDT 0.6B v3 stammt von NVIDIA ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), genutzt wird die [verkleinerte Fassung für sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8).
+[MIT](LICENSE). Die Programme und Modelle, die die Box herunterlädt, haben eigene Lizenzen; das Sprachmodell zeigt seine auf der Seite *Technik*. Parakeet Ultra stammt von Moondream und beruht auf Parakeet TDT 0.6B v3 von NVIDIA (beide [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), genutzt wird die [verkleinerte Fassung für sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8).
 
 Dies ist ein unabhängiges Projekt und gehört nicht zu FutureProofHomes oder Home Assistant. Es benutzt die Nexus-Integration von FutureProofHomes, um mit Home Assistant zu sprechen.

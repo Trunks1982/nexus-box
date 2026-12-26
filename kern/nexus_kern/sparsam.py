@@ -310,6 +310,7 @@ def personen(satz: str, haus) -> list[str]:
 # ---------- Mehrere Raeume, grundlose Aufrufe, Abschluss ----------
 def verstanden(satz: str, haus) -> str:
     """„Wadezimmer“ -> „Badezimmer“, wenn es nur ein Raum sein kann"""
+    satz = _lampennamen(satz, haus)
     raeume = {_n(b): b for b in haus.bereiche}
     bekannt = [*haus.bereiche, *(x for g in haus.geraete for x in g.alle_namen())]
     if not re.search(r'temperatur', satz, re.I):  # „temp büro“
@@ -322,7 +323,45 @@ def verstanden(satz: str, haus) -> str:
         nah = sorted(((difflib.SequenceMatcher(None, _n(w), n).ratio(), b) for n, b in raeume.items()), reverse=True)
         if nah and nah[0][0] >= 0.88 and (len(nah) == 1 or nah[0][0] - nah[1][0] > 0.05):
             satz = re.sub(rf'\b{re.escape(w)}\b', nah[0][1], satz)
+        elif b := _zimmer(_n(w), raeume):
+            satz = re.sub(rf'\b{re.escape(w)}\b', b, satz)
     return satz
+
+
+ENGLISCH = {'of': 'auf', 'road': 'rot', 'red': 'rot', 'blue': 'blau', 'green': 'grün'}
+
+
+def _lampennamen(satz: str, haus) -> str:
+    """„Flurdecken, Lampe an“ oder „Flurdeckenlampe an“ -> „Flur Deckenlampe an“; „Badlicht of road“ -> „Badlicht auf rot“"""
+    schaltbar = [x for g in haus.geraete if g.domain in SCHALTBAR for x in g.alle_namen()]
+    zusammen = {re.sub(r'\W', '', x.lower()): x for x in schaltbar if ' ' in x}
+    for z, name in sorted(zusammen.items(), key=lambda x: -len(x[0])):
+        if len(z) >= 8 and not nennt_raum(satz, name) and sum(re.sub(r'\W', '', x.lower()) == z for x in schaltbar) == 1:
+            satz = re.sub(r'\b' + r'[\s,.-]{0,2}'.join(map(re.escape, z)) + r'\b', lambda _: name, satz, flags=re.I)
+    if len(satz.split()) <= 12 and not SPIEL.search(satz) and any(g.domain == 'light' and any(nennt_raum(satz, x) for x in g.alle_namen()) for g in haus.geraete):
+        eigene = {w for x in [*haus.bereiche, *(y for g in haus.geraete for y in g.alle_namen())] for w in _n(x).split()}
+        satz = re.sub(r'\b(' + '|'.join(ENGLISCH) + r')\b', lambda m: m[0] if m[0].lower() in eigene else ENGLISCH[m[0].lower()], satz, flags=re.I)
+    return satz
+
+
+def nichts_erfinden(kurz: str, args: dict, satz: str, haus) -> tuple[str, dict]:
+    """„Lampe an“ ist kein Wunsch nach Rot: Verlangt der Satz nur an oder aus, faellt eine erfundene Farbe oder Helligkeit weg"""
+    if kurz != 'HassLightSet' or FARBE.search(satz) or WERT.search(satz) or nur_frage(satz) or not (args.get('name') or args.get('area')):
+        return kurz, args
+    r = richtung(teilsatz(args, satz, haus))
+    if not r and not (AN.search(satz) and AUS.search(satz)):
+        return kurz, args  # „gemütlich“, „wie im Kino“: hier darf das Modell waehlen
+    return r or 'HassTurnOn', {k: v for k, v in args.items() if k not in ('color', 'temperature', 'brightness')}
+
+
+def _zimmer(wort: str, raeume: dict[str, str]) -> str | None:
+    """„Stafzimmer“ -> „Schlafzimmer“: Bei …zimmer zaehlt nur der Anfang. Gleiche Selbstlaute, sonst wuerde aus „Schulzimmer“ das Schlafzimmer."""
+    laute = lambda x: re.sub(r'[^aeiou]', '', x)
+    vorn = wort.removesuffix('zimmer')
+    if vorn == wort or len(vorn) < 3:
+        return None
+    nah = sorted(((difflib.SequenceMatcher(None, vorn, v).ratio(), laute(vorn) == laute(v), b) for n, b in raeume.items() if (v := n.removesuffix('zimmer')) != n), reverse=True)
+    return nah[0][2] if nah and nah[0][0] >= 0.54 and nah[0][1] and (len(nah) == 1 or nah[0][0] - nah[1][0] >= 0.2) else None
 
 
 def raeume_schalten(satz: str, haus) -> list[str]:
