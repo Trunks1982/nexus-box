@@ -259,6 +259,31 @@ def verdichten(msgs: list[dict], ab: int, haus=None, sender: bool | None = None)
     return out, nummern
 
 
+def verlauf(msgs: list[dict]) -> tuple[list[str], dict[str, str], str | None]:
+    """-> (gesuchte Namen, {Kennung: Titel aller Treffer}, was der letzte Aufruf spielte: Kennung, '' = nur gesucht, None = keine Musik oder Fehler)"""
+    rufe, fragen, titel, letzte = {}, [], {}, None
+    for m in msgs:
+        for tc in m.get('tool_calls') or []:
+            rufe[tc.get('id')] = tc['function']
+        fn = rufe.get(m.get('tool_call_id')) if m['role'] == 'tool' else None
+        if not fn:
+            continue
+        letzte = None
+        try:
+            a = json.loads(fn.get('arguments') or '{}')
+        except json.JSONDecodeError:
+            continue
+        if fehlgeschlagen(m.get('content')):
+            continue
+        if _kurz(fn['name']) == SUCHEN and (t := _treffer(m.get('content'))) is not None:
+            fragen.append(str(a.get('search_query') or ''))
+            titel.update({x['media_content_id']: (x.get('title') or '').strip() for x in t})
+            letzte = ''
+        elif _kurz(fn['name']) == SPIELEN:
+            letzte = str(a.get('media_content_id') or '') or None
+    return fragen, titel, letzte
+
+
 def genau_dies(msgs: list[dict], ab: int, gemerkt: dict[str, str]) -> tuple[str, dict | None] | None:
     """Wurde eben gezielt nach einem bekannten Titel gesucht? -> (Titel, Angaben fuer play_media oder None = nicht dabei)"""
     if not msgs or msgs[-1]['role'] != 'tool' or (t := _treffer(msgs[-1].get('content'))) is None:
@@ -299,7 +324,7 @@ def pruefen(name: str, args: dict, satz: str, haus) -> dict | None:
             return haus.musik.get(int(args['nummer']))
         except (TypeError, ValueError):
             return None
-    neu = {'search_query': str(args.get('search_query') or '').strip()}
+    neu = {'search_query': re.sub(r'\bradio(?=antenne\b)', 'Radio ', str(args.get('search_query') or '').strip(), flags=re.I)}  # „Radioantenne Bayern“
     if not neu['search_query']:
         return None
     # Eine genannte Nummer darf nicht verloren gehen ("... 1304"); Prozent, Uhrzeiten und Mengen gehoeren nicht zum Titel

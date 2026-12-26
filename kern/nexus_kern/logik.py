@@ -158,6 +158,7 @@ class Kern:
         self.kontext_belegt: int | None = None       # Tokens der letzten Anfrage
         self.protokoll = protokoll.Protokoll()
         self.sparsam = False                   # Rechner ohne Grafikkarte, siehe sparsam.py
+        self.musiknamen = None                 # lernt Interpreten von selbst, siehe musiknamen.py
         self.ohne_modell = False               # klare Befehle und Fragen selbst beantworten, siehe direkt.py
 
     # ---------- Schnell-Weg ----------
@@ -389,7 +390,7 @@ class Kern:
                 continue
             if kurz(name) == musik.SUCHEN and neuheiten.NAME in erlaubt and (als := musik.als_neuheit(args)):
                 name, args = neuheiten.NAME, als
-            if self.sparsam and name == neuheiten.NAME and not re.search(r'\b(neu|aktuell|letzt|jüngst|frisch)', satz, re.I) and (such := next((e for e in erlaubt if kurz(e) == musik.SUCHEN), None)):
+            if name == neuheiten.NAME and (self.sparsam or direkt.musik_suche(satz, haus)) and not re.search(r'\b(neu|aktuell|letzt|jüngst|frisch)', satz, re.I) and (such := next((e for e in erlaubt if kurz(e) == musik.SUCHEN), None)):
                 name, args = such, {'search_query': direkt.musik_suche(satz, haus) or str(args.get('interpret') or ''), 'player_area': args.get('player_area')}  # nach dem Neuesten hat niemand gefragt
             if name not in erlaubt:
                 LOG.info('Waechter: unbekanntes Werkzeug %s verworfen', name)
@@ -460,7 +461,8 @@ class Kern:
     def selbst_verstanden(self, satz: str, haus, erlaubt: set[str]) -> list[dict]:
         """Klare Befehle ohne Modell. Hat die Box zu diesem Satz etwas gelernt, entscheidet das Modell damit."""
         voll = {kurz(n): n for n in erlaubt}
-        if self.sparsam and voll.get(musik.SUCHEN) and voll.get(musik.SPIELEN) and (name := direkt.musik_suche(satz, haus)):
+        # Das Modell redet sich sonst manchmal heraus („dort gibt es keinen Lautsprecher“). „Radioantenne Bayern“ schreibt das grosse Modell besser selbst richtig.
+        if voll.get(musik.SUCHEN) and voll.get(musik.SPIELEN) and (name := direkt.musik_suche(satz, haus)) and (self.sparsam or not name.lower().startswith('radio')):
             return self.waechter([self._aufruf(voll[musik.SUCHEN], {'search_query': name})], satz, erlaubt, [], {}, haus)
         schritte = direkt.plan(satz, haus)
         if not schritte or any(n not in voll for n, _ in schritte):
@@ -740,6 +742,9 @@ class Kern:
                     a = {}
                 vorher.append((tc['function']['name'], json.dumps(a, sort_keys=True)))
 
+        if self.musiknamen and vorher:
+            self.musiknamen.runde(msgs[letzter_user + 1:], _raum(roh_system) or '')
+
         fertig = self.fertige_antwort(msgs, letzter_user, satz)
         if fertig:
             LOG.info('fertige Antwort ohne Modell')
@@ -787,6 +792,12 @@ class Kern:
             LOG.info('Musik: Nummer nicht dabei, suche noch einmal anders')
             protokoll.notiz('Nummer nicht dabei, sucht anders weiter')
             return self._antwort('', [self._aufruf(*erneut)], t0)
+
+        if self.musiknamen and vorher and haus is not None and direkt.musik_suche(satz, haus) and (name := self.musiknamen.anders(msgs[letzter_user + 1:])):
+            alt = json.loads(vorher[-1][1])
+            LOG.info('Musik: kein Treffer klingt so, suche noch einmal anders')
+            protokoll.notiz('Kein Treffer klingt so, sucht anders weiter')
+            return self._antwort('', [self._aufruf(vorher[-1][0], {**alt, 'search_query': name})], t0)
 
         bereit = self.bereitlegen(msgs, letzter_user, satz, haus, roh_system, tools) if self.zuhause and not vorher else []
         if bereit and selbst and (text := direkt.antwort(satz, [(json.loads(tc['function']['arguments']), m['content']) for tc, m in zip(bereit[0]['tool_calls'], bereit[1:])])):
@@ -909,9 +920,9 @@ class Kern:
 
         # Befehl ohne Wirkung (nur geredet, nur nachgesehen oder Geraet nicht gefunden)? Vielleicht war ein Radiosender gemeint.
         such = next((n for n in erlaubt if kurz(n) == musik.SUCHEN), None)
-        if (such and darf_nachsehen and all(t['function']['name'] == suche.NAME or blind(t) for t in tcs) and wahrheit.BITTE.search(satz) and not wahrheit.nur_frage(satz)
+        if (such and darf_nachsehen and all(t['function']['name'] == suche.NAME or blind(t) for t in tcs) and ((klar := direkt.musik_suche(satz, haus)) or wahrheit.BITTE.search(satz)) and not wahrheit.nur_frage(satz)
                 and not any(kurz(n) in (musik.SUCHEN, musik.SPIELEN, neuheiten.NAME) for n, _ in vorher)
-                and (not geschaltet or all(wahrheit.fehlgeschlagen(e) for e in ergebnisse)) and (wunsch := await self.musikwunsch(satz))):
+                and (not geschaltet or all(wahrheit.fehlgeschlagen(e) for e in ergebnisse)) and (wunsch := klar or await self.musikwunsch(satz))):
             tcs = self.waechter([self._aufruf(such, {'search_query': wunsch})], satz, erlaubt, vorher, pflicht, haus) or tcs
 
         # Messwert genannt, den niemand gemeldet hat? Nicht sprechen, sondern nachsehen.

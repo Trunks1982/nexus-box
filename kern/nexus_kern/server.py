@@ -33,6 +33,7 @@ from .hardware import Fehler, Hardware
 from .lernen import Lernen
 from .melden import Melder
 from .modelle import Modelle, karte_lesen
+from .musiknamen import Musiknamen
 from .neuheiten import Neuheiten
 from .satelliten import Satelliten
 from .suche import Suche
@@ -87,6 +88,9 @@ kern.lernen = Lernen(Path(os.environ['NEXUS_DATEN']) / 'gelernt.json' if os.envi
 
 
 kern.zuhause = Zuhause(Path(os.environ['NEXUS_DATEN']) / 'zuhause.json' if os.environ.get('NEXUS_DATEN') else None)
+if hoeren:
+    hoeren.musik = kern.zuhause.musik = kern.musiknamen = kern.lernen.musik = Musiknamen(datei=Path(os.environ['NEXUS_DATEN']) / 'musiknamen.json' if os.environ.get('NEXUS_DATEN') else None)
+    kern.musiknamen.an = lambda: kern.e.werte['lernen']
 
 
 satelliten = Satelliten(Path(os.environ['NEXUS_DATEN']) / 'satelliten.json' if os.environ.get('NEXUS_DATEN') else None, kern.zuhause, stimmen, hoeren, STT_PORT)

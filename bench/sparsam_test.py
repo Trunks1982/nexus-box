@@ -200,7 +200,8 @@ async def main():
     M = lambda x: direkt.musik_suche(x, H)
     for satz, soll in {'Spiel Radio Beispiel im Badezimmer ab.': 'Radio Beispiel', 'Schalterradio Beispiel im Badezimmer an.': 'Radio Beispiel', 'Spiele State of Dance 1304 im Badezimmer ab.': 'State of Dance 1304', 'Spiel State of Dance 1304 im Bahnzimmer.': 'State of Dance 1304',
                        'Spiel, Karl Beispiel.': 'Karl Beispiel', 'Spiel Musik': '', 'Spiel was von Karl': '', 'Spiel das neueste Album von Karl': '', 'Spiel Radio': '', 'Schalte das Radio an': '', 'Schalte das Licht an': '',
-                       'Spiel Karl und mach das Licht aus': '', 'Spielt gerade Musik?': '', 'Spiel Karl auf dem Fernseher': ''}.items():
+                       'Spiel Karl und mach das Licht aus': '', 'Spielt gerade Musik?': '', 'Spiel Karl auf dem Fernseher': '', 'Kannst du im Badezimmer Karl Beispiel abspielen?': 'Karl Beispiel', 'Kannst du Karl Beispiel im Badezimmer spielen?': 'Karl Beispiel',
+                       'Spiel im Badezimmer Karl Beispiel.': 'Karl Beispiel', 'Spiel im Badezimmer ab.': '', 'Kannst du Musik abspielen?': '', 'Was kannst du abspielen?': ''}.items():
         ok(f'Musik „{satz}“ {M(satz)!r}', M(satz) == soll)
     N = lambda t, q: direkt.musik_nummer('Gefunden:\n' + t, q)
     ok('eindeutiger Treffer', N('Nummer 1 | Radiosender | Radio Beispiel', 'Radio Beispiel') == 1 and N('Nummer 1 | Album | State of Dance Episode 1304', 'Estate of Dance 1304') == 1)

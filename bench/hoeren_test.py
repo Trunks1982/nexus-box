@@ -53,7 +53,7 @@ class Programm:
 
 
 def neu(starten=lambda o: Programm()):
-    return hm.Hoeren(ORT / 'hoeren.json', ORT / 'models', httpx.AsyncClient(transport=httpx.MockTransport(internet)), starten)
+    return hm.Hoeren(ORT / 'hoeren.json', ORT / 'models', httpx.AsyncClient(transport=httpx.MockTransport(internet)), starten, speicher=lambda: 8e9)
 
 
 async def fertig(h):

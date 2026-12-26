@@ -24,6 +24,9 @@ KATALOG += [('album', f'DJ Nord - Knhm {n} - Klang Nacht Hafen Mitte Folge {n}',
 KATALOG += [('album', 'Queen - Silberlicht', 'apple_music://album/5001'), ('album', 'Queen - Kurzer Weg', 'apple_music://album/5002')]
 
 
+KATALOG += [('artist', 'AYLIVA', 'apple_music://artist/88'), ('album', 'AYLIVA - Wie?', 'apple_music://album/881'), ('album', 'AYLIVA - Schwarzes Herz', 'apple_music://album/99882'), ('track', 'AYLIVA - Wie?', 'apple_music://track/883'), ('track', 'AYLIVA - Bei Nacht', 'apple_music://track/99884')]
+
+
 class Neu:  # statt Apple
     async def finden(self, wer):
         return ('Queen', nh.ordnen([{'collectionName': n, 'artistName': 'Queen', 'releaseDate': d + 'T00:00:00Z', 'trackCount': z} for n, d, z in (
@@ -47,6 +50,7 @@ F = [('Spiel WDR 2', r'0129a031', None), ('Schalte Radioantenne Bayern an.', r's
      ('Kannst du Radio Nordstrand im Wohnzimmer einschalten?', r'6c8eb60f', 'Wohnzimmer'), ('Spiel Radio Nordstrand in der Küche ab', r'6c8eb60f', 'Küche'), ('Spiel WDR 2 Ruhrgebiet', r's99166', None),
      ('Kannst du bitte Antenne Bayern in der Küche anmachen?', r's42824', 'Küche'), ('Spiel den Sender Quakfunk 99', r'^$', None),
      ('Spiel im Badezimmer Antenne Bayern.', r's42824', 'Badezimmer'), ('Spiele Radio Antenne Bayern im Badezimmer ab.', r's42824', 'Badezimmer'), ('Spiel Bayern 3', r's14991', None), ('Spiel Radiohead', r'artist/657515', None),
+     ('Kannst du im Badezimmer AYLIVA Wie abspielen?', r'(album|track)/88', 'Badezimmer'), ('Kannst du Ayliva abspielen?', r'artist/88', None),
      ('Spiel Klang Nacht Hafen Mitte 1304 im Badezimmer ab.', r'album/771304', 'Badezimmer'), ('Kannst du Klang Nach Hafen Mitte 1134 abspielen?', r'album/771134', None), ('Spiel KNHM 1304 ab.', r'album/771304', None), ('Spiel KNHM 1777 ab', r'^$', None),
      ('Spiel Azat 1304 ab.', r'^$', None), ('Spiel Azot 1304 im Badezimmer ab.', r'^$', None), ('Spiel 99 Luftballons', r'track/99$', None),
      ('Spiele Queen im Badezimmer ab, das neueste Album.', r'album/5001', 'Badezimmer'), ('Spiel das neueste Album von Queen', r'album/5001', None), ('Kannst du das neue Lied von Queen in der Küche spielen?', r'album/5002', 'Küche'), ('Ich möchte die aktuelle CD von Queen im Wohnzimmer hören', r'album/5001', 'Wohnzimmer')]

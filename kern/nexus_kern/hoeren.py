@@ -79,6 +79,7 @@ SPEICHER = 1.5e9  # so viel muss frei sein, damit die Box von selbst Parakeet st
 UHR = ['wie viel Uhr', 'viel Uhr', 'Uhr']  # sonst wird daraus leicht ein kurzer Raumname wie „Flur“
 BEFEHLE = ('Schalte Mach Öffne Schließe Stell Spiel Welche Wieviel Wie Was Wo Ist Wird Wetter Timer Minuten Prozent Grad einschalten ausschalten anmachen ausmachen öffnen schließen '
            'runter hoch heller dunkler lauter leiser wieder bitte alle Licht Lichter Lampe Lampen Rollo Heizung Temperatur Fenster Musik Radio morgen heute danke').split()
+MUSIKWOERTER = ['Spiel', 'Spiele', 'was von', 'abspielen', 'Radio', 'Kannst du']
 MAX_WOERTER = 400
 
 
@@ -141,6 +142,7 @@ class Hoeren:
     def __init__(self, datei: Path | None, modelle: Path, http: httpx.AsyncClient | None = None, starten=_starten, speicher=_frei):
         self.datei, self.modelle, self.starten, self.speicher = datei, Path(modelle) / ORDNER, starten, speicher
         self.namen = lambda: ()  # Raum- und Geraetenamen, setzt server.py
+        self.musik = None  # musiknamen.Musiknamen, setzt server.py
         self.berichtigen = lambda text: text  # Autokorrektur mit den Namen aus dem Haus, setzt server.py
         self.http = http or httpx.AsyncClient(timeout=60, follow_redirects=True)
         self.wahl, self.programm, self._sperre = 'parakeet', None, threading.Lock()
@@ -228,6 +230,11 @@ class Hoeren:
             s.accept_waveform(rate, lauter(x))
             programm.decode_stream(s)
             text = verhoert(uhrzeit(zahlen(' '.join(s.result.text.split()))))
+            if self.musik and self.musik.gemeint(text):  # dasselbe Modell hoert noch einmal zu, jetzt mit Musiknamen als Hilfe
+                s = programm.create_stream(hotwords='/'.join([*self.musik.hilfe, *MUSIKWOERTER]))
+                s.accept_waveform(rate, lauter(x))
+                programm.decode_stream(s)
+                return self.musik.richtig(text, zahlen(' '.join(s.result.text.split())))
         try:
             return self.berichtigen(text)
         except Exception as e:  # noqa: BLE001 - lieber unberichtigt als gar nicht gehoert

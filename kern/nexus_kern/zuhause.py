@@ -169,6 +169,7 @@ class Abgelehnt(Exception):
 
 class Zuhause:
     def __init__(self, datei: Path | None = None):
+        self.musik = None  # musiknamen.Musiknamen, setzt server.py
         self.datei = datei
         self.adresse = self.schluessel = ''
         self.stand = 'aus'                     # aus, verbindet, startet, verbunden, weg, abgelehnt, rechte
@@ -341,6 +342,30 @@ class Zuhause:
             self.zone = None
         await self._frage('subscribe_events', event_type='entity_registry_updated')
         await self._freigaben()
+        while self.musik:
+            try:
+                await self._musiknamen()
+            except (RuntimeError, asyncio.TimeoutError, KeyError, TypeError, AttributeError, Abgelehnt) as e:
+                LOG.info('Musiknamen aus Home Assistant nicht gelesen (%s)', type(e).__name__)  # dann gelten nur die mitgelieferten
+            await asyncio.sleep(6 * 3600)
+
+    async def _musiknamen(self) -> None:
+        """Interpreten, Sender, Playlists und Titel aus der Bibliothek von Music Assistant, nur als Hoerhilfe. Bleibt im Arbeitsspeicher."""
+        namen, titel = [], []
+        for e in await self._frage('config_entries/get', domain='music_assistant'):
+            if e.get('state') != 'loaded':
+                continue
+            for art in ('artist', 'radio', 'playlist'):
+                r = await self._frage('call_service', domain='music_assistant', service='get_library', return_response=True,
+                                      service_data={'config_entry_id': e['entry_id'], 'media_type': art, 'limit': 300})
+                namen += [str(x.get('name') or '') for x in r['response']['items'] if '(' not in str(x.get('name'))]
+            for art in ('album', 'track'):
+                r = await self._frage('call_service', domain='music_assistant', service='get_library', return_response=True,
+                                      service_data={'config_entry_id': e['entry_id'], 'media_type': art, 'limit': 500})
+                titel += [(str(x['artists'][0].get('name') or ''), str(x.get('name') or '')) for x in r['response']['items'] if x.get('artists')]
+        self.musik.setzen(namen, titel)
+        if namen:
+            LOG.info('Musiknamen: %d aus der eigenen Bibliothek', len(namen))
 
     async def _freigaben(self) -> None:
         """Freigegebene Geraete holen und genau diese abonnieren."""

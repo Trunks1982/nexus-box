@@ -135,6 +135,9 @@ def gelerntes_halb(e: dict, satz: str) -> bool:
 # ---------- Musik ----------
 def musik_suche(satz: str, haus) -> str:
     """„Spiel Radio Beispiel im Badezimmer ab“ -> „Radio Beispiel“; '' = das Modell soll entscheiden"""
+    satz = re.sub(r'^\W*(?:kannst|könntest|würdest) du (?:bitte |mir |uns |mal )*(.+?) (?:ab)?spielen\W*$', r'Spiel \1', satz, flags=re.I)
+    for b in haus.bereiche:  # „Spiel im Badezimmer …“
+        satz = re.sub(rf'^(\W*(?:bitte )?spiele? )(?:im|in der|in|auf der|auf dem) {re.escape(b)}\s+(?=\S+)(?!(?:ab|an|bitte)\W*$)', r'\1', satz, flags=re.I)
     m = re.match(r'^\W*(?:bitte )?(?:spiele?|schalter?(?= ?radio))\b\W*(.+)$', re.sub(r'^(\W*schalte)r?(radio)\b', r'\1 Radio', satz, flags=re.I), re.I)
     if not m or satz.strip().endswith('?') or nur_frage(satz) or any(g.domain == 'media_player' and any(nennt_raum(satz, x) for x in g.alle_namen() if _n(x) not in raumnamen(haus)) for g in haus.geraete):
         return ''

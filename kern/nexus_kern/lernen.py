@@ -71,6 +71,7 @@ class Lernen:
         self.worte: list[dict] = []  # verhoerte Namen: {id, gehoert, gemeint, mal, noetig, genutzt}
         self.woerter_datei = datei.with_name('verhoerer.json') if datei else None
         self.voriger: dict[str, tuple] = {}
+        self.musik = None  # musiknamen.Musiknamen, setzt server.py
         try:
             self.worte = [w for w in json.loads(self.woerter_datei.read_text()) if {'id', 'gehoert', 'gemeint', 'mal', 'noetig'} <= set(w)] if datei else []
         except (OSError, ValueError, TypeError):
@@ -125,6 +126,8 @@ class Lernen:
         self.eintraege = [e for e in self.eintraege if kennung and e['id'] != kennung]
         self.worte = [w for w in self.worte if kennung and w['id'] != kennung]
         self.voriger.clear()
+        if self.musik:
+            self.musik.loeschen(kennung)
         self._schreiben(self.woerter_datei, self.worte)
         self.letzte.clear()
         self._speichern()
@@ -207,5 +210,6 @@ class Lernen:
             typ = x.get('domain') or []
             return f"{x.get('name') or x.get('area')}{'' if x.get('name') else ' (' + (typ if isinstance(typ, str) else ', '.join(typ) or 'alles') + ')'} {art}{wert}".strip()
         worte = [{'id': w['id'], 'satz': w['gehoert'], 'raum': 'alle Räume', 'gemeint': w['gemeint'] + ('' if w['mal'] >= w['noetig'] else f" (noch unsicher, {w['mal']} von {w['noetig']})"), 'genutzt': 0} for w in reversed(self.worte)]
+        worte += [{'id': w['id'], 'satz': w['gehoert'], 'raum': 'Musik', 'gemeint': w['gemeint'], 'genutzt': 0} for w in reversed(self.musik.gelernt if self.musik else [])]
         return worte + [{'id': e['id'], 'satz': e['satz'], 'raum': e['raum'], 'gemeint': ', '.join(map(text, e['aufrufe'])),
                  'genutzt': e.get('genutzt', 0)} for e in reversed(self.eintraege)]
